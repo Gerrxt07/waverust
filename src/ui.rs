@@ -726,6 +726,7 @@ impl Studio {
 
         let count = self.session.tracks.len();
         let mut import_target = None;
+        let mut remove_track = None;
         let body_height = ui.available_height();
         egui::ScrollArea::vertical()
             .scroll_source(
@@ -848,8 +849,15 @@ impl Studio {
                                 selected = Some((row, None, None));
                             }
                             changed |= ui
-                                .add(egui::TextEdit::singleline(&mut fields.0).desired_width(125.0))
+                                .add(egui::TextEdit::singleline(&mut fields.0).desired_width(102.0))
                                 .changed();
+                            if ui
+                                .add_enabled(!pending, egui::Button::new("×").small())
+                                .on_hover_text("Remove track")
+                                .clicked()
+                            {
+                                remove_track = Some(row);
+                            }
                         });
                         ui.horizontal(|ui| {
                             let mute_color = Color32::from_rgb(174, 45, 50);
@@ -1146,6 +1154,17 @@ impl Studio {
                     if audio_changed {
                         self.update_mix();
                     }
+                }
+                if let Some(row) = remove_track
+                    && row < self.session.tracks.len()
+                {
+                    self.store_undo();
+                    self.session.tracks.remove(row);
+                    self.track = self.track.min(self.session.tracks.len().saturating_sub(1));
+                    self.selected = None;
+                    self.group.clear();
+                    self.range = None;
+                    self.update_mix();
                 }
             });
         if let Some(drop) = file_drop
