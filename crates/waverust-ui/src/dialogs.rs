@@ -1,0 +1,53 @@
+use std::path::PathBuf;
+use waverust_app::DialogService;
+use waverust_storage as storage;
+
+#[derive(Default)]
+pub struct RfdDialogs;
+
+impl DialogService for RfdDialogs {
+    fn confirm_discard(&self) -> bool {
+        rfd::MessageDialog::new()
+            .set_title("Unsaved project")
+            .set_description("Discard unsaved changes?")
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show()
+            == rfd::MessageDialogResult::Ok
+    }
+
+    fn pick_audio_files(&self) -> Option<Vec<PathBuf>> {
+        rfd::FileDialog::new()
+            .add_filter("Audio", storage::EXTENSIONS)
+            .pick_files()
+    }
+
+    fn pick_audio_file(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("Audio", storage::EXTENSIONS)
+            .pick_file()
+    }
+
+    fn pick_project_open(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .add_filter("WaveRust project", &["wave"])
+            .pick_file()
+    }
+
+    fn pick_project_save(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_file_name("Untitled.wave")
+            .add_filter("WaveRust project", &["wave"])
+            .save_file()
+    }
+
+    fn pick_wav_export(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_file_name("Mix.wav")
+            .add_filter("WAV audio", &["wav"])
+            .save_file()
+    }
+
+    fn pick_folder(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new().pick_folder()
+    }
+}

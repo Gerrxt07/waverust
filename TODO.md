@@ -2,20 +2,20 @@
 
 ## 1. Architecture and modularization
 
-- [ ] Convert WaveRust into a modular Cargo workspace.
-- [ ] Create `waverust-core` for session, track, clip and editing data models.
-- [ ] Create `waverust-app` for application state, commands, events and coordination.
-- [ ] Create `waverust-audio` for playback, recording, mixing and transport.
-- [ ] Create `waverust-dsp` for audio effects, resampling and analysis.
-- [ ] Create `waverust-storage` for project persistence, audio decoding, encoding and caching.
-- [ ] Create `waverust-ui` for the native graphical interface.
-- [ ] Fully decouple the audio engine and editing logic from the graphical interface.
-- [ ] Remove GUI-specific dependencies from the core, storage, DSP and audio crates.
-- [ ] Split the existing large `app.rs` and `ui.rs` files into smaller modules.
-- [ ] Introduce stable track and clip identifiers instead of relying exclusively on vector indices.
-- [ ] Establish clear interfaces between application state, audio processing and UI components.
-- [ ] Preserve existing project compatibility and functionality throughout the migration.
-- [ ] Support headless testing of the audio engine and editing operations.
+- [x] Convert WaveRust into a modular Cargo workspace.
+- [x] Create `waverust-core` for session, track, clip and editing data models.
+- [x] Create `waverust-app` for application state, commands, events and coordination.
+- [x] Create `waverust-audio` for playback, recording, mixing and transport.
+- [x] Create `waverust-dsp` for audio effects, resampling and analysis.
+- [x] Create `waverust-storage` for project persistence, audio decoding, encoding and caching.
+- [x] Create `waverust-ui` for the native graphical interface.
+- [x] Fully decouple the audio engine and editing logic from the graphical interface.
+- [x] Remove GUI-specific dependencies from the core, storage, DSP and audio crates.
+- [x] Split the existing large `app.rs` and `ui.rs` files into smaller modules.
+- [x] Introduce stable track and clip identifiers instead of relying exclusively on vector indices.
+- [x] Establish clear interfaces between application state, audio processing and UI components.
+- [x] Preserve existing project compatibility and functionality throughout the migration.
+- [x] Support headless testing of the audio engine and editing operations.
 
 ## 2. Audio libraries and engine
 

@@ -1,8 +1,6 @@
-pub const SAMPLE_RATE: u32 = 48_000;
-pub type Frame = [f32; 2];
+use waverust_core::{Frame, MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames};
+
 const HOP: usize = 120;
-pub const MIN_BPM: f64 = 60.0;
-pub const MAX_BPM: f64 = 200.0;
 const HOPS_PER_MINUTE: f64 = SAMPLE_RATE as f64 * 60.0 / HOP as f64;
 const ANALYSIS_HOPS: usize = SAMPLE_RATE as usize * 120 / HOP;
 
@@ -163,18 +161,10 @@ fn detect_period(onset: &[f32]) -> Option<Tempo> {
     })
 }
 
-pub fn beat_frames(bpm: f64) -> f64 {
-    f64::from(SAMPLE_RATE) * 60.0 / bpm
-}
-
-pub fn snap(frame: usize, bpm: f64, anchor: usize) -> usize {
-    let beat = beat_frames(bpm);
-    (anchor as f64 + ((frame as f64 - anchor as f64) / beat).round() * beat).max(0.0) as usize
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use waverust_core::snap;
 
     #[test]
     fn locates_offset_beat() {
@@ -192,6 +182,7 @@ mod tests {
     fn silence_has_no_estimate() {
         assert!(detect(&vec![[0.0; 2]; SAMPLE_RATE as usize * 5]).is_none());
     }
+
     #[test]
     fn distinguishes_close_fast_tempos_and_stays_aligned() {
         for expected in [166.52, 166.67] {
@@ -212,6 +203,7 @@ mod tests {
             assert!(snap(beat, tempo.bpm, tempo.first_beat).abs_diff(beat) <= HOP);
         }
     }
+
     #[test]
     fn locates_a_steady_section_after_an_irregular_intro() {
         let intro = SAMPLE_RATE as usize * 24;

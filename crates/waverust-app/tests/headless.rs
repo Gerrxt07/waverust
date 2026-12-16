@@ -1,0 +1,184 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+use waverust_app::{AppEvent, ImportTarget, NoopDialogs, Studio};
+use waverust_audio::{AudioEngine, Mix, NullOutput};
+use waverust_core::{Action, Audio, Clip, Library, Preferences, SAMPLE_RATE, Track};
+use waverust_storage as storage;
+
+#[test]
+fn copying_and_ripple_deleting_a_range_preserve_source_offsets() {
+    let dialogs = NoopDialogs;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let track_id = studio.session.add_track("Take".into());
+    studio.track = Some(track_id);
+    studio
+        .session
+        .insert_clip(track_id, Clip::new(PathBuf::from("take.wav"), 20, 100, 60))
+        .unwrap();
+    studio.select_range(30, 50);
+    studio.run(Action::Copy, &dialogs);
+    studio.run(Action::RippleDelete, &dialogs);
+    let clips = &studio.session.tracks[0].clips;
+    assert_eq!(
+        (clips[0].start, clips[0].offset, clips[0].length),
+        (20, 100, 10)
+    );
+    assert_eq!(
+        (clips[1].start, clips[1].offset, clips[1].length),
+        (30, 130, 30)
+    );
+    assert_ne!(clips[0].id, clips[1].id);
+    studio.run(Action::Paste, &dialogs);
+    assert_eq!(studio.session.tracks[0].clips.len(), 3);
+    assert_eq!(studio.session.tracks[0].clips[2].offset, 110);
+    assert_eq!(studio.session.tracks[0].clips[2].length, 20);
+    studio.run(Action::Undo, &dialogs);
+    studio.run(Action::Undo, &dialogs);
+    assert_eq!(studio.session.tracks[0].clips[0].length, 60);
+}
+
+#[test]
+fn kit_round_trips_as_editable_pattern_and_audio_tracks() -> waverust_audio::Result<()> {
+    let dialogs = NoopDialogs;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.run(Action::LoadKit, &dialogs);
+    studio.run(Action::PlaceBeat, &dialogs);
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("beat.wave");
+    storage::save(&path, &studio.session)?;
+    let (reopened, audio) = storage::open(&path)?;
+    assert_eq!(reopened.pattern.lanes.len(), 3);
+    assert_eq!(reopened.tracks.len(), 3);
+    let mix = Mix::new(&reopened, &audio);
+    let mut intro = [[0.0; 2]; 512];
+    mix.render(0, &mut intro);
+    assert!(intro.iter().any(|frame| frame[0].abs() > 0.1));
+    Ok(())
+}
+
+#[test]
+fn moves_two_tracks_as_one_edit_and_preserves_sample_alignment() {
+    let dialogs = NoopDialogs;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let make_clip =
+        |start, offset, length| Clip::new(PathBuf::from("sample.wav"), start, offset, length);
+    let ref_id = studio.session.add_track("Reference".into());
+    let first_id = studio.session.add_track("First".into());
+    let second_id = studio.session.add_track("Second".into());
+    studio
+        .session
+        .insert_clip(ref_id, make_clip(8_000, 0, 1000))
+        .unwrap();
+    let c1 = studio
+        .session
+        .insert_clip(first_id, make_clip(2_000, 211, 500))
+        .unwrap();
+    let c2 = studio
+        .session
+        .insert_clip(second_id, make_clip(2_123, 19, 400))
+        .unwrap();
+
+    studio.pick_clips(1, None, true);
+    studio.pick_clips(2, None, true);
+    let movement = studio.plan_clip_move(c1, 0, 5_530, Some(40));
+    assert_eq!(movement.guide, Some(8_000));
+    studio.apply_clip_move(c1, movement);
+    assert_eq!(studio.clip(c1).unwrap().end(), 8_000);
+    assert_eq!(studio.clip(c2).unwrap().start, 7_623);
+    assert_eq!(studio.clip(c1).unwrap().offset, 211);
+    assert_eq!(studio.clip(c2).unwrap().offset, 19);
+    studio.run(Action::NudgeRight, &dialogs);
+    assert_eq!(studio.clip(c2).unwrap().start, 7_671);
+    studio.run(Action::Undo, &dialogs);
+    studio.run(Action::Undo, &dialogs);
+    assert_eq!(studio.clip(c1).unwrap().start, 2_000);
+    assert_eq!(studio.clip(c2).unwrap().start, 2_123);
+}
+
+#[test]
+fn stable_ids_survive_track_removal_and_cross_track_moves() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let t0 = studio.session.add_track("One".into());
+    let t1 = studio.session.add_track("Two".into());
+    let t2 = studio.session.add_track("Three".into());
+    let c0 = studio
+        .session
+        .insert_clip(t0, Clip::new(PathBuf::from("a.wav"), 0, 0, 100))
+        .unwrap();
+    let c1 = studio
+        .session
+        .insert_clip(t1, Clip::new(PathBuf::from("b.wav"), 200, 0, 100))
+        .unwrap();
+    let c2 = studio
+        .session
+        .insert_clip(t2, Clip::new(PathBuf::from("c.wav"), 400, 0, 100))
+        .unwrap();
+
+    // Remove track 0; t1, t2, c1, and c2 retain their exact identifiers.
+    studio.remove_track_at(0);
+    assert!(studio.clip(c0).is_none());
+    assert_eq!(studio.session.track_index(t1), Some(0));
+    assert_eq!(studio.session.track_index(t2), Some(1));
+    assert_eq!(studio.clip_location(c1), Some((0, 0)));
+    assert_eq!(studio.clip_location(c2), Some((1, 0)));
+
+    // Move c1 from track row 0 to row 1; c1 keeps its stable ClipId.
+    studio.pick_clips(0, Some(c1), false);
+    let movement = studio.plan_clip_move(c1, 1, 50, None);
+    studio.apply_clip_move(c1, movement);
+    assert_eq!(studio.clip_location(c1), Some((1, 1)));
+    assert_eq!(studio.clip(c1).unwrap().start, 250);
+    assert_eq!(studio.selected, Some(c1));
+    assert_eq!(studio.track, Some(t2));
+}
+
+#[test]
+fn headless_playback_and_import_emit_events() -> waverust_audio::Result<()> {
+    let dialogs = NoopDialogs;
+    let notified = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let notified_flag = Arc::clone(&notified);
+    let notifier = Arc::new(waverust_app::FnNotifier(move || {
+        notified_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }));
+
+    let mut studio = Studio::with_ports(
+        Preferences::default(),
+        Box::new(|| {
+            let mut mock = NullOutput::default();
+            mock.advance(0);
+            Ok(Box::new(mock) as Box<dyn AudioEngine>)
+        }),
+        notifier,
+    );
+
+    let temp = tempfile::tempdir()?;
+    let wav_path = temp.path().join("tone.wav");
+    let length = SAMPLE_RATE as usize / 2;
+    let lib = Library::from([(
+        wav_path.clone(),
+        Arc::new(Audio::new(vec![[0.2, -0.2]; length])),
+    )]);
+    let mut t = Track::new("Tone".into(), 0);
+    t.clips.push(Clip::new(wav_path.clone(), 0, 0, length));
+    let mix = Mix::new(&waverust_core::Session::with_tracks(vec![t]), &lib);
+    storage::export(&wav_path, &mix)?;
+
+    studio.import(vec![wav_path], ImportTarget::NewTracks { frame: 0 });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while studio.pending.is_some() && std::time::Instant::now() < deadline {
+        studio.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(studio.pending.is_none());
+    assert!(notified.load(std::sync::atomic::Ordering::SeqCst));
+    assert_eq!(studio.session.tracks.len(), 1);
+    let events = studio.drain_events();
+    assert!(events.contains(&AppEvent::AudioImported(1)));
+
+    studio.run(Action::Play, &dialogs);
+    assert!(studio.playing);
+    studio.run(Action::Stop, &dialogs);
+    assert!(!studio.playing);
+    assert_eq!(studio.cursor, 0);
+    Ok(())
+}

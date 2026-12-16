@@ -1,53 +1,20 @@
-use crate::session::{Audio, MAX_FRAMES, Mix};
-use crate::tempo::{Frame, SAMPLE_RATE};
-use rodio::{
-    Decoder, OutputStream, OutputStreamBuilder, Sink, Source, source::UniformSourceIterator,
-};
+use crate::mix::Mix;
+use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
 use std::error::Error;
-use std::fs::File;
-use std::io::{BufWriter, Write};
-use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
+use waverust_core::{Frame, SAMPLE_RATE};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
-pub const EXTENSIONS: &[&str] = &["wav", "mp3", "flac", "ogg", "m4a", "mp4"];
-const BLOCK: usize = 512;
+pub const BLOCK: usize = 512;
 
-pub const MAX_PROJECT_AUDIO: usize = MAX_FRAMES * 2;
-
-pub fn decode(path: &Path, remaining: usize) -> Result<Audio> {
-    if !path.metadata()?.is_file() {
-        return Err("Audio must be a regular file".into());
-    }
-    let decoder = Decoder::try_from(File::open(path)?)?;
-    if decoder.channels() > 2 {
-        return Err("Only mono and stereo audio are supported".into());
-    }
-    let mut samples = UniformSourceIterator::new(decoder, 2, SAMPLE_RATE);
-    let limit = MAX_FRAMES.min(remaining);
-    let mut frames = Vec::new();
-    while let (Some(left), Some(right)) = (samples.next(), samples.next()) {
-        if frames.len() == limit {
-            return Err(if limit == MAX_FRAMES {
-                "Audio exceeds 30 minutes"
-            } else {
-                "Project audio exceeds 60 minutes in memory"
-            }
-            .into());
-        }
-        frames.push([left, right].map(|s| {
-            if s.is_finite() {
-                s.clamp(-1.0, 1.0)
-            } else {
-                0.0
-            }
-        }));
-    }
-    if frames.is_empty() {
-        return Err("File contains no decodable audio".into());
-    }
-    Ok(Audio::new(frames))
+/// Abstraction over real-time audio playback and transport state for decoupling and headless tests.
+pub trait AudioEngine {
+    fn play(&mut self, mix: Mix, start: usize, looped: bool);
+    fn preview(&mut self, mix: Mix);
+    fn update_loop(&self, mix: Mix);
+    fn position(&self) -> Option<usize>;
+    fn stop(&mut self);
 }
 
 pub struct Output {
@@ -122,6 +89,84 @@ impl Output {
     }
 }
 
+impl AudioEngine for Output {
+    fn play(&mut self, mix: Mix, start: usize, looped: bool) {
+        Self::play(self, mix, start, looped);
+    }
+
+    fn preview(&mut self, mix: Mix) {
+        Self::preview(self, mix);
+    }
+
+    fn update_loop(&self, mix: Mix) {
+        Self::update_loop(self, mix);
+    }
+
+    fn position(&self) -> Option<usize> {
+        Self::position(self)
+    }
+
+    fn stop(&mut self) {
+        Self::stop(self);
+    }
+}
+
+/// Deterministic headless audio backend for testing transport without hardware audio devices.
+#[derive(Default)]
+pub struct NullOutput {
+    pub playing: bool,
+    pub looped: bool,
+    pub start: usize,
+    pub cursor_offset: usize,
+    pub end: usize,
+    pub preview_count: usize,
+    pub loop_update_count: std::sync::atomic::AtomicUsize,
+}
+
+impl NullOutput {
+    pub fn advance(&mut self, frames: usize) {
+        if !self.playing {
+            return;
+        }
+        if self.looped && self.end > 0 {
+            self.cursor_offset = (self.cursor_offset + frames) % self.end;
+        } else if self.start + self.cursor_offset + frames >= self.end {
+            self.playing = false;
+            self.cursor_offset = 0;
+        } else {
+            self.cursor_offset += frames;
+        }
+    }
+}
+
+impl AudioEngine for NullOutput {
+    fn play(&mut self, mix: Mix, start: usize, looped: bool) {
+        self.playing = true;
+        self.looped = looped;
+        self.start = start;
+        self.cursor_offset = 0;
+        self.end = mix.end;
+    }
+
+    fn preview(&mut self, _mix: Mix) {
+        self.preview_count += 1;
+    }
+
+    fn update_loop(&self, _mix: Mix) {
+        self.loop_update_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn position(&self) -> Option<usize> {
+        self.playing.then_some(self.cursor_offset)
+    }
+
+    fn stop(&mut self) {
+        self.playing = false;
+        self.cursor_offset = 0;
+    }
+}
+
 struct RenderSource {
     mix: Mix,
     start: usize,
@@ -182,55 +227,24 @@ impl Source for RenderSource {
     }
 }
 
-pub fn export(path: &Path, mix: &Mix) -> Result<()> {
-    let mut file = crate::storage::temporary(path)?;
-    {
-        let mut writer = BufWriter::new(file.as_file_mut());
-        let bytes = (mix.end * 4) as u32;
-        writer.write_all(b"RIFF")?;
-        writer.write_all(&(36 + bytes).to_le_bytes())?;
-        writer.write_all(b"WAVEfmt ")?;
-        writer.write_all(&16_u32.to_le_bytes())?;
-        writer.write_all(&1_u16.to_le_bytes())?;
-        writer.write_all(&2_u16.to_le_bytes())?;
-        writer.write_all(&SAMPLE_RATE.to_le_bytes())?;
-        writer.write_all(&(SAMPLE_RATE * 4).to_le_bytes())?;
-        writer.write_all(&4_u16.to_le_bytes())?;
-        writer.write_all(&16_u16.to_le_bytes())?;
-        writer.write_all(b"data")?;
-        writer.write_all(&bytes.to_le_bytes())?;
-        let mut block = [[0.0; 2]; BLOCK];
-        for start in (0..mix.end).step_by(BLOCK) {
-            let count = (mix.end - start).min(BLOCK);
-            mix.render(start, &mut block[..count]);
-            for &sample in block[..count].iter().flatten() {
-                writer.write_all(&((sample * f32::from(i16::MAX)).round() as i16).to_le_bytes())?;
-            }
-        }
-        writer.flush()?;
-    }
-    file.persist(path)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{beat::Pattern, session::Library};
     use std::sync::Arc;
+    use waverust_core::{Library, Pattern, built_in};
 
     #[test]
     fn sequencer_loop_matches_its_first_block_after_wrapping() {
         let lane = Pattern::kit().remove(0);
         let audio = Library::from([(
             lane.sample.clone(),
-            Arc::new(crate::beat::built_in(&lane.sample).unwrap()),
+            Arc::new(built_in(&lane.sample).unwrap()),
         )]);
         let pattern = Pattern {
             bars: 1,
             lanes: vec![lane],
         };
-        let mix = pattern.audition(&audio, 120.0);
+        let mix = Mix::audition(&pattern, &audio, 120.0);
         let len = mix.end * 2;
         let (_send, receive) = mpsc::channel();
         let mut source = RenderSource {

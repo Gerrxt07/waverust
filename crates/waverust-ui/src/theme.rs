@@ -1,5 +1,5 @@
-use crate::preferences::{Preferences, Theme};
 use eframe::egui::{Color32, CornerRadius, Stroke, Visuals};
+use waverust_core::{Preferences, Theme};
 
 pub fn color(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])

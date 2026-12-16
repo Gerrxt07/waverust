@@ -1,0 +1,404 @@
+use crate::{
+    beat::Pattern,
+    id::{ClipId, TrackId},
+    timing::{Frame, MAX_BPM, MIN_BPM, SAMPLE_RATE},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+pub const MAX_FRAMES: usize = SAMPLE_RATE as usize * 60 * 30;
+pub const PEAK_BLOCK: usize = 256;
+pub const COLORS: [[u8; 3]; 5] = [
+    [92, 130, 195],
+    [83, 158, 145],
+    [195, 137, 108],
+    [164, 129, 175],
+    [190, 163, 99],
+];
+
+pub struct Audio {
+    pub frames: Vec<Frame>,
+    pub peaks: Vec<f32>,
+}
+
+impl Audio {
+    pub fn new(frames: Vec<Frame>) -> Self {
+        let peaks = frames.chunks(PEAK_BLOCK).map(peak).collect();
+        Self { frames, peaks }
+    }
+
+    pub fn peak(&self, start: usize, end: usize) -> f32 {
+        if end - start < PEAK_BLOCK * 2 {
+            return peak(&self.frames[start..end]);
+        }
+        let left = start.div_ceil(PEAK_BLOCK);
+        let right = end / PEAK_BLOCK;
+        self.peaks[left..right]
+            .iter()
+            .copied()
+            .fold(0.0, f32::max)
+            .max(peak(&self.frames[start..left * PEAK_BLOCK]))
+            .max(peak(&self.frames[right * PEAK_BLOCK..end]))
+    }
+}
+
+fn peak(frames: &[Frame]) -> f32 {
+    frames
+        .iter()
+        .map(|[l, r]| l.abs().max(r.abs()))
+        .fold(0.0, f32::max)
+}
+
+pub type Library = HashMap<PathBuf, Arc<Audio>>;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Clip {
+    #[serde(default)]
+    pub id: ClipId,
+    pub path: PathBuf,
+    pub start: usize,
+    pub offset: usize,
+    pub length: usize,
+}
+
+impl Clip {
+    pub fn new(path: PathBuf, start: usize, offset: usize, length: usize) -> Self {
+        Self {
+            id: ClipId::NONE,
+            path,
+            start,
+            offset,
+            length,
+        }
+    }
+
+    pub fn end(&self) -> usize {
+        self.start + self.length
+    }
+
+    pub fn slice(&self, from: usize, to: usize) -> Option<Self> {
+        let start = self.start.max(from);
+        let end = self.end().min(to);
+        (start < end).then(|| Self {
+            id: ClipId::NONE,
+            path: self.path.clone(),
+            start,
+            offset: self.offset + start - self.start,
+            length: end - start,
+        })
+    }
+
+    pub fn split(&mut self, frame: usize) -> Option<Self> {
+        if !(self.start < frame && frame < self.end()) {
+            return None;
+        }
+        let left = frame - self.start;
+        let right = Self {
+            id: ClipId::NONE,
+            path: self.path.clone(),
+            start: frame,
+            offset: self.offset + left,
+            length: self.length - left,
+        };
+        self.length = left;
+        Some(right)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Track {
+    #[serde(default)]
+    pub id: TrackId,
+    pub name: String,
+    pub color: [u8; 3],
+    pub waveform: [u8; 3],
+    pub gain: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn is_audible(&self, solo_active: bool) -> bool {
+        !self.mute && (!solo_active || self.solo)
+    }
+
+    pub fn new(name: String, index: usize) -> Self {
+        Self {
+            id: TrackId::NONE,
+            name,
+            color: COLORS[index % COLORS.len()],
+            waveform: [30, 65, 110],
+            gain: 1.0,
+            mute: false,
+            solo: false,
+            clips: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Session {
+    pub bpm: f64,
+    pub anchor: usize,
+    pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub pattern: Pattern,
+    #[serde(skip, default = "default_next_id")]
+    next_track_id: u64,
+    #[serde(skip, default = "default_next_id")]
+    next_clip_id: u64,
+}
+
+const fn default_next_id() -> u64 {
+    1
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            bpm: 120.0,
+            anchor: 0,
+            tracks: Vec::new(),
+            pattern: Pattern::default(),
+            next_track_id: 1,
+            next_clip_id: 1,
+        }
+    }
+}
+
+impl Session {
+    pub fn with_tracks(tracks: Vec<Track>) -> Self {
+        let mut session = Self {
+            tracks,
+            ..Self::default()
+        };
+        session.ensure_ids();
+        session
+    }
+
+    pub fn allocate_track_id(&mut self) -> TrackId {
+        if self.next_track_id == 0 {
+            self.next_track_id = 1;
+        }
+        let id = TrackId(self.next_track_id);
+        self.next_track_id += 1;
+        id
+    }
+
+    pub fn allocate_clip_id(&mut self) -> ClipId {
+        if self.next_clip_id == 0 {
+            self.next_clip_id = 1;
+        }
+        let id = ClipId(self.next_clip_id);
+        self.next_clip_id += 1;
+        id
+    }
+
+    pub fn id_floors(&self) -> (u64, u64) {
+        (self.next_track_id, self.next_clip_id)
+    }
+
+    pub fn sync_id_floors(&mut self, next_track_id: u64, next_clip_id: u64) {
+        self.next_track_id = self.next_track_id.max(next_track_id).max(1);
+        self.next_clip_id = self.next_clip_id.max(next_clip_id).max(1);
+    }
+
+    /// Assigns unique non-zero identifiers to any tracks or clips missing one,
+    /// and advances internal ID counters beyond all existing IDs.
+    pub fn ensure_ids(&mut self) {
+        let mut max_track = self.next_track_id.saturating_sub(1);
+        let mut max_clip = self.next_clip_id.saturating_sub(1);
+        for track in &self.tracks {
+            max_track = max_track.max(track.id.0);
+            for clip in &track.clips {
+                max_clip = max_clip.max(clip.id.0);
+            }
+        }
+        self.next_track_id = max_track + 1;
+        self.next_clip_id = max_clip + 1;
+
+        let mut seen_tracks = HashSet::new();
+        let mut seen_clips = HashSet::new();
+        for row in 0..self.tracks.len() {
+            let current = self.tracks[row].id;
+            if !current.is_valid() || !seen_tracks.insert(current) {
+                let id = self.allocate_track_id();
+                self.tracks[row].id = id;
+                seen_tracks.insert(id);
+            }
+            for index in 0..self.tracks[row].clips.len() {
+                let clip_id = self.tracks[row].clips[index].id;
+                if !clip_id.is_valid() || !seen_clips.insert(clip_id) {
+                    let id = self.allocate_clip_id();
+                    self.tracks[row].clips[index].id = id;
+                    seen_clips.insert(id);
+                }
+            }
+        }
+    }
+
+    pub fn track_index(&self, id: TrackId) -> Option<usize> {
+        id.is_valid()
+            .then(|| self.tracks.iter().position(|track| track.id == id))
+            .flatten()
+    }
+
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.track_index(id).map(|row| &self.tracks[row])
+    }
+
+    pub fn track_mut(&mut self, id: TrackId) -> Option<&mut Track> {
+        self.track_index(id).map(|row| &mut self.tracks[row])
+    }
+
+    pub fn add_track(&mut self, name: String) -> TrackId {
+        let id = self.allocate_track_id();
+        let mut track = Track::new(name, self.tracks.len());
+        track.id = id;
+        self.tracks.push(track);
+        id
+    }
+
+    pub fn remove_track(&mut self, id: TrackId) -> Option<Track> {
+        let row = self.track_index(id)?;
+        Some(self.tracks.remove(row))
+    }
+
+    pub fn clip_location(&self, id: ClipId) -> Option<(usize, usize)> {
+        if !id.is_valid() {
+            return None;
+        }
+        for (row, track) in self.tracks.iter().enumerate() {
+            if let Some(index) = track.clips.iter().position(|clip| clip.id == id) {
+                return Some((row, index));
+            }
+        }
+        None
+    }
+
+    pub fn clip(&self, id: ClipId) -> Option<&Clip> {
+        let (row, index) = self.clip_location(id)?;
+        Some(&self.tracks[row].clips[index])
+    }
+
+    pub fn clip_mut(&mut self, id: ClipId) -> Option<&mut Clip> {
+        let (row, index) = self.clip_location(id)?;
+        Some(&mut self.tracks[row].clips[index])
+    }
+
+    pub fn insert_clip(&mut self, track_id: TrackId, mut clip: Clip) -> Option<ClipId> {
+        let row = self.track_index(track_id)?;
+        if !clip.id.is_valid() || self.clip_location(clip.id).is_some() {
+            clip.id = self.allocate_clip_id();
+        }
+        let id = clip.id;
+        self.tracks[row].clips.push(clip);
+        Some(id)
+    }
+
+    pub fn remove_clip(&mut self, id: ClipId) -> Option<Clip> {
+        let (row, index) = self.clip_location(id)?;
+        Some(self.tracks[row].clips.remove(index))
+    }
+
+    pub fn clip_at_row(&self, row: usize, frame: usize) -> Option<ClipId> {
+        self.tracks
+            .get(row)?
+            .clips
+            .iter()
+            .rev()
+            .find(|clip| clip.start <= frame && frame < clip.end())
+            .map(|clip| clip.id)
+    }
+
+    pub fn clip_at(&self, track_id: TrackId, frame: usize) -> Option<ClipId> {
+        let row = self.track_index(track_id)?;
+        self.clip_at_row(row, frame)
+    }
+
+    pub fn split_clip(&mut self, id: ClipId, frame: usize) -> Option<(ClipId, Clip)> {
+        let (row, index) = self.clip_location(id)?;
+        let right = self.tracks[row].clips[index].split(frame)?;
+        let mut right = right;
+        right.id = self.allocate_clip_id();
+        let right_id = right.id;
+        self.tracks[row].clips.insert(index + 1, right.clone());
+        Some((right_id, right))
+    }
+
+    pub fn solo_active(&self) -> bool {
+        self.tracks.iter().any(|track| track.solo)
+    }
+
+    pub fn end(&self) -> usize {
+        self.tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .map(Clip::end)
+            .max()
+            .unwrap_or(0)
+    }
+
+    pub fn validate(&self, audio: &Library) -> bool {
+        (MIN_BPM..=MAX_BPM).contains(&self.bpm)
+            && self.anchor <= MAX_FRAMES
+            && self.pattern.valid(audio)
+            && self.tracks.iter().all(|track| {
+                (0.0..=2.0).contains(&track.gain)
+                    && track.clips.iter().all(|clip| {
+                        clip.length > 0
+                            && clip
+                                .start
+                                .checked_add(clip.length)
+                                .is_some_and(|end| end <= MAX_FRAMES)
+                            && clip.offset.checked_add(clip.length).is_some_and(|end| {
+                                audio
+                                    .get(&clip.path)
+                                    .is_some_and(|file| end <= file.frames.len())
+                            })
+                    })
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_ids_assigns_unique_identifiers_and_preserves_backward_compat() {
+        let legacy_json = r#"{
+            "bpm": 120.0,
+            "anchor": 0,
+            "tracks": [{
+                "name": "Kick",
+                "color": [92, 130, 195],
+                "waveform": [30, 65, 110],
+                "gain": 1.0,
+                "mute": false,
+                "solo": false,
+                "clips": [{"path": "kick.wav", "start": 0, "offset": 0, "length": 100}]
+            }]
+        }"#;
+        let mut session: Session = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(session.tracks[0].id, TrackId::NONE);
+        assert_eq!(session.tracks[0].clips[0].id, ClipId::NONE);
+
+        session.ensure_ids();
+        let tid = session.tracks[0].id;
+        let cid = session.tracks[0].clips[0].id;
+        assert!(tid.is_valid());
+        assert!(cid.is_valid());
+        assert_eq!(session.track_index(tid), Some(0));
+        assert_eq!(session.clip_location(cid), Some((0, 0)));
+
+        let (right_id, _) = session.split_clip(cid, 40).unwrap();
+        assert_ne!(right_id, cid);
+        assert_eq!(session.clip(cid).unwrap().length, 40);
+        assert_eq!(session.clip(right_id).unwrap().start, 40);
+        assert_eq!(session.clip(right_id).unwrap().length, 60);
+    }
+}

@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
 [package]
 name = "waverust"
 version = "0.2.8"
@@ -6,17 +10,7 @@ publish = false
 
 [dependencies]
 eframe = { version = "0.32", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
-rfd = "0.15"
-rodio = { version = "0.21", features = ["symphonia-aac", "symphonia-isomp4"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tempfile = "3"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-core-graphics = "0.23"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+waverust-ui = { path = "crates/waverust-ui" }
 
 [profile.dev]
 opt-level = 1

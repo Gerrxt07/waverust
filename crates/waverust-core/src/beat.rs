@@ -1,6 +1,6 @@
 use crate::{
-    session::{Audio, Clip, Library, MAX_FRAMES, Mix, Session, Track},
-    tempo::{SAMPLE_RATE, beat_frames},
+    model::{Audio, Clip, Library, MAX_FRAMES, Session, Track},
+    timing::{SAMPLE_RATE, beat_frames, display_name},
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ pub const STEPS_PER_BAR: usize = 16;
 pub const MAX_BARS: usize = 4;
 pub const MAX_LANES: usize = 12;
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Lane {
     pub sample: PathBuf,
     pub gain: f32,
@@ -17,7 +17,7 @@ pub struct Lane {
     pub steps: u64,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Pattern {
     pub bars: usize,
     pub lanes: Vec<Lane>,
@@ -66,7 +66,7 @@ impl Pattern {
             .enumerate()
             .filter_map(|(index, lane)| {
                 let sound = audio.get(&lane.sample)?;
-                let mut track = Track::new(crate::app::name(&lane.sample), index);
+                let mut track = Track::new(display_name(&lane.sample), index);
                 track.gain = lane.gain;
                 track.mute = lane.mute;
                 for step in 0..steps * repeats {
@@ -77,28 +77,22 @@ impl Pattern {
                     if at >= MAX_FRAMES {
                         break;
                     }
-                    track.clips.push(Clip {
-                        path: lane.sample.clone(),
-                        start: at,
-                        offset: 0,
-                        length: sound.frames.len().min(MAX_FRAMES - at),
-                    });
+                    track.clips.push(Clip::new(
+                        lane.sample.clone(),
+                        at,
+                        0,
+                        sound.frames.len().min(MAX_FRAMES - at),
+                    ));
                 }
                 (!track.clips.is_empty()).then_some(track)
             })
             .collect()
     }
 
-    pub fn audition(&self, audio: &Library, bpm: f64) -> Mix {
-        let mut mix = Mix::new(
-            &Session {
-                tracks: self.tracks(audio, bpm, 0, 1),
-                ..Session::default()
-            },
-            audio,
-        );
-        mix.end = (beat_frames(bpm) * (self.bars * 4) as f64).round() as usize;
-        mix
+    pub fn audition_session(&self, audio: &Library, bpm: f64) -> (Session, usize) {
+        let session = Session::with_tracks(self.tracks(audio, bpm, 0, 1));
+        let end = (beat_frames(bpm) * (self.bars * 4) as f64).round() as usize;
+        (session, end)
     }
 }
 
@@ -152,6 +146,6 @@ mod tests {
             starts,
             [100, 24100, 48100, 72100, 96100, 120100, 144100, 168100]
         );
-        assert_eq!(pattern.audition(&audio, 120.0).end, 96_000);
+        assert_eq!(pattern.audition_session(&audio, 120.0).1, 96_000);
     }
 }

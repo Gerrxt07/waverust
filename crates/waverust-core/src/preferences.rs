@@ -1,9 +1,8 @@
-use eframe::egui::{self, Key, Modifiers};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Action {
     Import,
     Open,
@@ -144,49 +143,41 @@ impl Action {
 
     fn default_binding(self) -> Option<Binding> {
         let (key, command, shift) = match self {
-            Self::Import => (Key::I, true, false),
-            Self::Open => (Key::O, true, false),
-            Self::Save => (Key::S, true, false),
-            Self::SaveAs => (Key::S, true, true),
-            Self::Export => (Key::E, true, false),
-            Self::New => (Key::N, true, false),
-            Self::Play => (Key::Space, false, false),
-            Self::Stop => (Key::Home, false, false),
-            Self::AddTrack => (Key::T, true, false),
-            Self::Split => (Key::S, false, false),
-            Self::Delete => (Key::Delete, false, false),
-            Self::Copy => (Key::C, true, false),
-            Self::Cut => (Key::X, true, false),
-            Self::ClearRange => (Key::Escape, false, false),
-            Self::RangeTool => (Key::R, false, false),
-            Self::NudgeLeft => (Key::ArrowLeft, false, false),
-            Self::NudgeRight => (Key::ArrowRight, false, false),
-            Self::NudgeBack => (Key::ArrowLeft, false, true),
-            Self::NudgeForward => (Key::ArrowRight, false, true),
-
-            Self::Paste => (Key::V, true, false),
-            Self::Duplicate => (Key::D, true, false),
-            Self::Undo => (Key::Z, true, false),
-            Self::Redo => (Key::Z, true, true),
-            Self::Snap => (Key::G, false, false),
-            Self::Settings => (Key::Comma, true, false),
-            Self::Insert => (Key::Enter, false, false),
-            Self::ZoomIn => (Key::Equals, false, false),
-            Self::ZoomOut => (Key::Minus, false, false),
+            Self::Import => ("I", true, false),
+            Self::Open => ("O", true, false),
+            Self::Save => ("S", true, false),
+            Self::SaveAs => ("S", true, true),
+            Self::Export => ("E", true, false),
+            Self::New => ("N", true, false),
+            Self::Play => ("Space", false, false),
+            Self::Stop => ("Home", false, false),
+            Self::AddTrack => ("T", true, false),
+            Self::Split => ("S", false, false),
+            Self::Delete => ("Delete", false, false),
+            Self::Copy => ("C", true, false),
+            Self::Cut => ("X", true, false),
+            Self::ClearRange => ("Escape", false, false),
+            Self::RangeTool => ("R", false, false),
+            Self::NudgeLeft => ("Left", false, false),
+            Self::NudgeRight => ("Right", false, false),
+            Self::NudgeBack => ("Left", false, true),
+            Self::NudgeForward => ("Right", false, true),
+            Self::Paste => ("V", true, false),
+            Self::Duplicate => ("D", true, false),
+            Self::Undo => ("Z", true, false),
+            Self::Redo => ("Z", true, true),
+            Self::Snap => ("G", false, false),
+            Self::Settings => ("Comma", true, false),
+            Self::Insert => ("Enter", false, false),
+            Self::ZoomIn => ("Equals", false, false),
+            Self::ZoomOut => ("Minus", false, false),
             _ => return None,
         };
-        Some(Binding::new(
-            key,
-            Modifiers {
-                command,
-                shift,
-                ..Modifiers::NONE
-            },
-        ))
+        Some(Binding::from_parts(key, command, false, false, shift))
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
     key: String,
     command: bool,
@@ -196,69 +187,58 @@ pub struct Binding {
 }
 
 impl Binding {
-    pub fn new(key: Key, mods: Modifiers) -> Self {
+    pub fn from_parts(
+        key: impl Into<String>,
+        command: bool,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+    ) -> Self {
         Self {
-            key: key.name().into(),
-            command: mods.command,
-            ctrl: mods.ctrl && (!mods.command || mods.mac_cmd),
-            alt: mods.alt,
-            shift: mods.shift,
+            key: key.into(),
+            command,
+            ctrl,
+            alt,
+            shift,
         }
     }
 
-    pub fn display(&self, ctx: &egui::Context) -> String {
-        Key::from_name(&self.key).map_or_else(
-            || self.key.clone(),
-            |key| {
-                ctx.format_shortcut(&egui::KeyboardShortcut::new(
-                    Modifiers {
-                        command: self.command,
-                        ctrl: self.ctrl,
-                        alt: self.alt,
-                        shift: self.shift,
-                        ..Modifiers::NONE
-                    },
-                    key,
-                ))
-            },
-        )
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub const fn command(&self) -> bool {
+        self.command
+    }
+
+    pub const fn ctrl(&self) -> bool {
+        self.ctrl
+    }
+
+    pub const fn alt(&self) -> bool {
+        self.alt
+    }
+
+    pub const fn shift(&self) -> bool {
+        self.shift
     }
 }
 
-pub fn pressed(ctx: &egui::Context) -> Option<Binding> {
-    ctx.input(|input| {
-        input.events.iter().find_map(|event| {
-            if let egui::Event::Key {
-                key,
-                modifiers,
-                pressed: true,
-                repeat: false,
-                ..
-            } = event
-            {
-                Some(Binding::new(*key, *modifiers))
-            } else {
-                None
-            }
-        })
-    })
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ZoomAnchor {
     #[default]
     Playhead,
     Pointer,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
     #[default]
     Light,
     Dark,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
     pub accent: [u8; 3],
@@ -292,7 +272,7 @@ impl Default for Appearance {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub shortcuts: BTreeMap<Action, Binding>,
@@ -384,6 +364,7 @@ mod tests {
         let reopened: Preferences = serde_json::from_str(&saved).unwrap();
         assert!(reopened.zoom_anchor == ZoomAnchor::Pointer);
     }
+
     #[test]
     fn theme_and_separate_colors_survive_old_preferences_and_restart() {
         let mut preferences: Preferences =

@@ -1,0 +1,9 @@
+[package]
+name = "waverust-audio"
+version = "0.2.8"
+edition = "2024"
+publish = false
+
+[dependencies]
+rodio = "0.21"
+waverust-core = { path = "../waverust-core" }
