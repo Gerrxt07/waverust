@@ -16,6 +16,8 @@ Use **Move** to drag clips. Shift-click clips to move them together, or click a 
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. A split or trim uses the playhead.
 
+In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the mouse pointer. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks.
+
 ## Make a beat
 
 Open **Beat Maker** and load the built-in kick, snare and hat kit or add samples from the library. Each row is a drum lane and each square is a sixteenth note. Use up to four bars, set per-lane gain and mute, and listen with **Loop pattern**.

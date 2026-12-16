@@ -419,16 +419,39 @@ impl Studio {
         });
         let width = ui.available_width();
         let timeline_width = (width - HEADER).max(1.0);
+        let viewport = ui.available_rect_before_wrap();
+        let pointer = ui.input(|input| input.pointer.hover_pos());
+        let mut pan = 0.0;
+        if ui.rect_contains_pointer(viewport)
+            && let Some(pointer) = pointer
+        {
+            let (factor, horizontal) = ui.input_mut(|input| {
+                (
+                    input.zoom_delta(),
+                    std::mem::take(&mut input.smooth_scroll_delta.x),
+                )
+            });
+            if factor != 1.0 || horizontal != 0.0 {
+                self.follow_playhead = false;
+                let anchor = (pointer.x - viewport.left() - HEADER).clamp(0.0, timeline_width);
+                self.zoom_at(factor, anchor);
+                pan = horizontal;
+            }
+        }
         let scale = self.zoom / SAMPLE_RATE as f32;
         let visible = (timeline_width / scale) as usize;
         let was_visible =
             self.cursor >= self.view_start && self.cursor <= self.view_start + visible;
-        if self.playing && !was_visible {
+        if self.playing && self.follow_playhead && !was_visible {
             self.view_start = self.cursor.saturating_sub(visible / 10);
         }
-        let max_start = (self.session.end().max(self.cursor) + visible / 2)
-            .saturating_sub(visible)
-            .min(MAX_FRAMES);
+        let max_start = self
+            .session
+            .end()
+            .max(self.cursor)
+            .max(visible)
+            .max(self.view_start)
+            .min(MAX_FRAMES.saturating_sub(visible));
         let max_start = if self.drag.is_some() {
             max_start
                 .max(self.view_start.saturating_add(visible / 2))
@@ -436,7 +459,9 @@ impl Studio {
         } else {
             max_start
         };
-        self.view_start = self.view_start.min(max_start);
+        self.view_start = (self.view_start as f64 - f64::from(pan / scale))
+            .round()
+            .clamp(0.0, max_start as f64) as usize;
         if self.drag.is_some()
             && let Some(p) = ui.input(|i| i.pointer.interact_pos())
         {
@@ -460,7 +485,7 @@ impl Studio {
                 .show_value(false)
                 .text("Timeline position"),
         )
-        .on_hover_text("Scroll timeline horizontally");
+        .on_hover_text("Shift + scroll to pan · Cmd/Ctrl + scroll to zoom");
         ui.add_space(3.0);
 
         let count = self.session.tracks.len();
@@ -1087,5 +1112,50 @@ mod tests {
         frame(vec![button(start, true)]);
         frame(vec![egui::Event::PointerMoved(end)]);
         frame(vec![button(end, false)]);
+    }
+    #[test]
+    fn wheel_zooms_around_pointer_and_shift_wheel_pans() {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let pointer = pos2(400.0, 140.0);
+        let send = |modifiers: egui::Modifiers, delta: f32, studio: &mut Studio| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                    modifiers,
+                    events: vec![
+                        egui::Event::PointerMoved(pointer),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: vec2(0.0, delta),
+                            modifiers,
+                        },
+                    ],
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| studio.arrangement(ui, &mut None));
+                },
+            );
+        };
+        send(egui::Modifiers::NONE, 0.0, &mut studio);
+        send(egui::Modifiers::NONE, 6.0, &mut studio);
+        assert_eq!(studio.zoom, 96.0);
+        assert_eq!(studio.view_start, 0);
+        let anchor = f64::from(pointer.x - 8.0 - HEADER) * f64::from(SAMPLE_RATE);
+        let before = anchor / f64::from(studio.zoom);
+        send(egui::Modifiers::COMMAND, 6.0, &mut studio);
+        assert!(studio.zoom > 96.0);
+        let after = studio.view_start as f64 + anchor / f64::from(studio.zoom);
+        assert!((before - after).abs() <= 1.0);
+        let zoom = studio.zoom;
+        let start = studio.view_start;
+        send(egui::Modifiers::SHIFT, -6.0, &mut studio);
+        assert!(studio.view_start > start);
+        assert_eq!(studio.zoom, zoom);
+        send(egui::Modifiers::SHIFT, 6.0, &mut studio);
+        assert_eq!(studio.view_start, start);
+        send(egui::Modifiers::COMMAND, -6.0, &mut studio);
+        assert!((studio.zoom - 96.0).abs() < 0.001);
     }
 }

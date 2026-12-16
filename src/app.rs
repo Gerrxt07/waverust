@@ -51,6 +51,7 @@ pub struct Studio {
     pub cursor: usize,
     pub zoom: f32,
     pub view_start: usize,
+    pub follow_playhead: bool,
     pub drag: Option<ClipDrag>,
     pub group: BTreeSet<ClipId>,
     pub samples: Vec<PathBuf>,
@@ -113,6 +114,7 @@ impl Studio {
             cursor: 0,
             zoom: 96.0,
             view_start: 0,
+            follow_playhead: true,
             drag: None,
             group: BTreeSet::new(),
             samples: Vec::new(),
@@ -592,6 +594,15 @@ impl Studio {
         self.update_mix();
     }
 
+    pub fn zoom_at(&mut self, factor: f32, anchor_pixels: f32) {
+        let zoom = (self.zoom * factor).clamp(4.0, 1800.0);
+        let offset = f64::from(anchor_pixels) * f64::from(crate::tempo::SAMPLE_RATE);
+        let start =
+            self.view_start as f64 + offset / f64::from(self.zoom) - offset / f64::from(zoom);
+        self.view_start = start.round().clamp(0.0, MAX_FRAMES as f64) as usize;
+        self.zoom = zoom;
+    }
+
     pub fn seek(&mut self, frame: usize) {
         self.cursor = frame;
         self.update_mix();
@@ -805,6 +816,7 @@ impl Studio {
                 } else if self.beat_mode {
                     self.start_beat();
                 } else {
+                    self.follow_playhead = true;
                     self.start();
                 }
             }
@@ -1029,8 +1041,8 @@ impl Studio {
                     self.apply_clip_move(anchor, movement);
                 }
             }
-            Action::ZoomIn => self.zoom = (self.zoom * 1.4).min(1800.0),
-            Action::ZoomOut => self.zoom = (self.zoom / 1.4).max(4.0),
+            Action::ZoomIn => self.zoom_at(1.4, 0.0),
+            Action::ZoomOut => self.zoom_at(1.0 / 1.4, 0.0),
         }
     }
 }
