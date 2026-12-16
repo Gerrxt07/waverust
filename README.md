@@ -1,0 +1,31 @@
+# WaveRust
+
+WaveRust is a native Rust editor for arranging original songs and local samples. It supports Apple Silicon macOS and 64-bit Windows.
+
+## Make a remix
+
+1. Choose **Import audio** or drop a song into the window. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
+2. Choose a sample folder. Search its files, select one and click **Preview**. Add a track, click the timeline to position the playhead, then use **Insert at playhead**.
+3. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, change BPM and use **Edit › Set beat at playhead**.
+4. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
+5. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
+
+Use **Settings** to recolor the timeline and grid or change, clear and reset shortcut bindings. Set track and waveform colors in each track header.
+
+Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 30 minutes. A project can load up to 60 minutes of source audio in total. Tempo detection assumes a steady beat. The grid moves when BPM changes and clip audio keeps its original speed.
+
+## Build and run
+
+Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.
+
+```sh
+cargo run --locked --release
+```
+
+On Apple Silicon, run `sh packaging/bundle-macos.sh` to create `target/dist/WaveRust.app`. On Windows, run `cargo build --locked --release` for `target/release/waverust.exe`.
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --locked
+```
