@@ -46,9 +46,46 @@ pub fn paint_timeline_grid(
     session: &Session,
     palette: &Palette,
 ) {
-    let labels = painter.with_clip_rect(ruler);
-    let first_frame = axis.frame(ruler.left());
-    let last_frame = axis.frame(ruler.right());
+    paint_grid(
+        painter,
+        axis,
+        Some(ruler),
+        ruler,
+        ruler.bottom(),
+        bottom,
+        session,
+        palette,
+    );
+}
+
+/// Vertical grid lines across the lane area, for when the ruler is painted separately and fixed
+/// at the top of the arrangement.
+pub fn paint_lane_grid(
+    painter: &egui::Painter,
+    axis: TimelineAxis,
+    bounds: Rect,
+    top: f32,
+    bottom: f32,
+    session: &Session,
+    palette: &Palette,
+) {
+    paint_grid(painter, axis, None, bounds, top, bottom, session, palette);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_grid(
+    painter: &egui::Painter,
+    axis: TimelineAxis,
+    ruler: Option<Rect>,
+    x_bounds: Rect,
+    grid_top: f32,
+    grid_bottom: f32,
+    session: &Session,
+    palette: &Palette,
+) {
+    let labels = ruler.map(|ruler| painter.with_clip_rect(ruler));
+    let first_frame = axis.frame(x_bounds.left());
+    let last_frame = axis.frame(x_bounds.right());
     if axis.scale >= 1.0 {
         let tick = ((12.0 / axis.scale).ceil() as usize)
             .max(1)
@@ -59,10 +96,7 @@ pub fn paint_timeline_grid(
             let x = axis.x(frame as f64);
             let major = frame % stride == 0;
             painter.line_segment(
-                [
-                    pos2(x, ruler.bottom() - if major { 10.0 } else { 5.0 }),
-                    pos2(x, bottom),
-                ],
+                [pos2(x, grid_top), pos2(x, grid_bottom)],
                 Stroke::new(
                     1.0_f32,
                     if major {
@@ -72,21 +106,30 @@ pub fn paint_timeline_grid(
                     },
                 ),
             );
-            if major {
-                labels.text(
-                    pos2(x + 4.0, ruler.top() + 3.0),
-                    Align2::LEFT_TOP,
-                    format!("{frame} smp"),
-                    FontId::monospace(10.0),
-                    palette.text,
+            if let (Some(labels), Some(ruler)) = (&labels, ruler) {
+                painter.line_segment(
+                    [
+                        pos2(x, ruler.bottom() - if major { 10.0 } else { 5.0 }),
+                        pos2(x, ruler.bottom()),
+                    ],
+                    Stroke::new(1.0_f32, palette.grid.gamma_multiply(0.7)),
                 );
-                labels.text(
-                    pos2(x + 4.0, ruler.bottom() - 3.0),
-                    Align2::LEFT_BOTTOM,
-                    time(frame),
-                    FontId::monospace(9.5),
-                    palette.muted,
-                );
+                if major {
+                    labels.text(
+                        pos2(x + 4.0, ruler.top() + 3.0),
+                        Align2::LEFT_TOP,
+                        format!("{frame} smp"),
+                        FontId::monospace(10.0),
+                        palette.text,
+                    );
+                    labels.text(
+                        pos2(x + 4.0, ruler.bottom() - 3.0),
+                        Align2::LEFT_BOTTOM,
+                        time(frame),
+                        FontId::monospace(9.5),
+                        palette.muted,
+                    );
+                }
             }
         }
         return;
@@ -112,17 +155,7 @@ pub fn paint_timeline_grid(
         let beat = index * step % parts == 0;
         let bar = index * step % (parts * 4) == 0;
         painter.line_segment(
-            [
-                pos2(
-                    x,
-                    if bar {
-                        ruler.top()
-                    } else {
-                        ruler.bottom() - if beat { 10.0 } else { 5.0 }
-                    },
-                ),
-                pos2(x, bottom),
-            ],
+            [pos2(x, grid_top), pos2(x, grid_bottom)],
             Stroke::new(
                 1.0_f32,
                 if bar {
@@ -132,27 +165,46 @@ pub fn paint_timeline_grid(
                 },
             ),
         );
-        if bar {
-            let bar_number = index * step / (parts * 4) + 1;
-            labels.text(
-                pos2(x + 4.0, ruler.top() + 3.0),
-                Align2::LEFT_TOP,
-                if index < 0 {
-                    "·".into()
-                } else {
-                    bar_number.to_string()
-                },
-                FontId::monospace(10.5),
-                palette.text,
+        if let (Some(labels), Some(ruler)) = (&labels, ruler) {
+            painter.line_segment(
+                [
+                    pos2(
+                        x,
+                        if bar {
+                            ruler.top() + 12.0
+                        } else {
+                            ruler.bottom() - if beat { 10.0 } else { 5.0 }
+                        },
+                    ),
+                    pos2(x, ruler.bottom()),
+                ],
+                Stroke::new(
+                    1.0_f32,
+                    palette.grid.gamma_multiply(if bar { 0.9 } else { 0.45 }),
+                ),
             );
-            if beat_pixels * 4.0 >= 55.0 {
+            if bar {
+                let bar_number = index * step / (parts * 4) + 1;
                 labels.text(
-                    pos2(x + 4.0, ruler.bottom() - 3.0),
-                    Align2::LEFT_BOTTOM,
-                    time(frame.max(0.0).round() as usize),
-                    FontId::monospace(9.5),
-                    palette.muted,
+                    pos2(x + 4.0, ruler.top() + 3.0),
+                    Align2::LEFT_TOP,
+                    if index < 0 {
+                        "·".into()
+                    } else {
+                        bar_number.to_string()
+                    },
+                    FontId::proportional(11.0),
+                    palette.text,
                 );
+                if beat_pixels * 4.0 >= 70.0 {
+                    labels.text(
+                        pos2(x + 4.0, ruler.bottom() - 3.0),
+                        Align2::LEFT_BOTTOM,
+                        time(frame.max(0.0).round() as usize),
+                        FontId::monospace(9.5),
+                        palette.muted,
+                    );
+                }
             }
         }
     }

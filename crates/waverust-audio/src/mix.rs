@@ -5,6 +5,8 @@ struct Voice {
     audio: Arc<Audio>,
     clip: Clip,
     gain: f32,
+    fade_in: usize,
+    fade_out: usize,
 }
 
 pub struct Mix {
@@ -14,21 +16,29 @@ pub struct Mix {
 
 impl Mix {
     pub fn new(session: &Session, audio: &Library) -> Self {
+        Self::new_with_crossfade(session, audio, false)
+    }
+
+    /// Mixes the session. With `auto_crossfade`, overlapping clips on one track crossfade over
+    /// their shared region (the earlier clip fades out, the later clip fades in).
+    pub fn new_with_crossfade(session: &Session, audio: &Library, auto_crossfade: bool) -> Self {
         let solo = session.solo_active();
-        let voices = session
-            .tracks
-            .iter()
-            .filter(|track| track.is_audible(solo))
-            .flat_map(|t| {
-                t.clips.iter().filter_map(|clip| {
-                    Some(Voice {
-                        audio: audio.get(&clip.path)?.clone(),
-                        clip: clip.clone(),
-                        gain: t.gain,
-                    })
-                })
-            })
-            .collect();
+        let mut voices = Vec::new();
+        for track in session.tracks.iter().filter(|track| track.is_audible(solo)) {
+            for (index, clip) in track.clips.iter().enumerate() {
+                let Some(file) = audio.get(&clip.path).cloned() else {
+                    continue;
+                };
+                let (fade_in, fade_out) = track.effective_fades(index, auto_crossfade);
+                voices.push(Voice {
+                    audio: file,
+                    clip: clip.clone(),
+                    gain: track.gain,
+                    fade_in,
+                    fade_out,
+                });
+            }
+        }
         Self {
             voices,
             end: session.end(),
@@ -37,7 +47,7 @@ impl Mix {
 
     pub fn audition(pattern: &Pattern, audio: &Library, bpm: f64) -> Self {
         let (session, end) = pattern.audition_session(audio, bpm);
-        let mut mix = Self::new(&session, audio);
+        let mut mix = Self::new_with_crossfade(&session, audio, true);
         mix.end = end;
         mix
     }
@@ -51,12 +61,23 @@ impl Mix {
                 continue;
             }
             let source = voice.clip.offset + from - voice.clip.start;
-            for (dst, src) in output[from - start..to - start]
+            let clip_end = voice.clip.end();
+            for (offset, (dst, src)) in output[from - start..to - start]
                 .iter_mut()
                 .zip(&voice.audio.frames[source..source + to - from])
+                .enumerate()
             {
-                dst[0] += src[0] * voice.gain;
-                dst[1] += src[1] * voice.gain;
+                let frame = from + offset;
+                let mut envelope = 1.0_f32;
+                if voice.fade_in > 0 && frame < voice.clip.start + voice.fade_in {
+                    envelope *= (frame - voice.clip.start + 1) as f32 / voice.fade_in as f32;
+                }
+                if voice.fade_out > 0 && frame >= clip_end - voice.fade_out {
+                    envelope *= (clip_end - frame) as f32 / voice.fade_out as f32;
+                }
+                let gain = voice.gain * envelope;
+                dst[0] += src[0] * gain;
+                dst[1] += src[1] * gain;
             }
         }
         for frame in output {
@@ -120,5 +141,34 @@ mod tests {
         session.tracks[0].mute = true;
         assert!(!session.tracks[0].is_audible(session.solo_active()));
         assert_eq!(mix_sample(&session), 0.125);
+    }
+
+    #[test]
+    fn fade_handles_and_automatic_crossfades_shape_the_mix() {
+        let path = PathBuf::from("tone.wav");
+        let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.5, 0.5]; 8])))]);
+        let mut track = Track::new("Tone".into(), 0);
+        let mut first = Clip::new(path.clone(), 0, 0, 8);
+        first.fade_in = 4;
+        first.fade_out = 4;
+        track.clips.push(first);
+        let session = Session::with_tracks(vec![track]);
+        let mut out = [[0.0; 2]; 8];
+        Mix::new(&session, &audio).render(0, &mut out);
+        assert!((out[0][0] - 0.125).abs() < 1e-5);
+        assert!((out[3][0] - 0.5).abs() < 1e-5);
+        assert!((out[7][0] - 0.125).abs() < 1e-5);
+
+        let mut track = Track::new("Overlap".into(), 0);
+        track.clips.push(Clip::new(path.clone(), 0, 0, 6));
+        track.clips.push(Clip::new(path.clone(), 4, 0, 4));
+        let session = Session::with_tracks(vec![track]);
+        let mut raw = [[0.0; 2]; 8];
+        Mix::new_with_crossfade(&session, &audio, false).render(0, &mut raw);
+        assert!((raw[4][0] - 1.0).abs() < 1e-5);
+        let mut cross = [[0.0; 2]; 8];
+        Mix::new_with_crossfade(&session, &audio, true).render(0, &mut cross);
+        assert!((cross[4][0] - 0.75).abs() < 1e-5);
+        assert!((cross[5][0] - 0.75).abs() < 1e-5);
     }
 }

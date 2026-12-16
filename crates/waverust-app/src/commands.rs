@@ -9,9 +9,7 @@ use std::{
     sync::Arc,
 };
 use waverust_audio::Mix;
-use waverust_core::{
-    Action, MAX_FRAMES, MAX_LANES, Pattern, SAMPLE_RATE, ZoomAnchor, built_in, display_name,
-};
+use waverust_core::{Action, MAX_FRAMES, SAMPLE_RATE, ZoomAnchor, display_name};
 use waverust_dsp as tempo;
 use waverust_storage as storage;
 
@@ -194,7 +192,11 @@ impl Studio {
                         self.set_status("Choose a destination outside the project source files");
                         return;
                     }
-                    let mix = Mix::new(&self.session, &self.audio);
+                    let mix = Mix::new_with_crossfade(
+                        &self.session,
+                        &self.audio,
+                        self.preferences.auto_crossfade,
+                    );
                     self.job("Rendering WAV…", move || {
                         storage::export(&path, &mix)?;
                         Ok(Job::Exported(path))
@@ -202,10 +204,8 @@ impl Studio {
                 }
             }
             Action::Play => {
-                if self.playing || self.beat_playing {
+                if self.playing {
                     self.pause();
-                } else if self.beat_mode {
-                    self.start_beat();
                 } else {
                     self.follow_playhead = true;
                     self.start();
@@ -335,11 +335,6 @@ impl Studio {
                     self.scan(folder);
                 }
             }
-            Action::Insert if self.beat_mode => {
-                if self.sample.is_some() {
-                    self.run(Action::BeatSample, dialogs);
-                }
-            }
             Action::Insert => {
                 if let Some(path) = self.sample.clone() {
                     self.import(
@@ -363,75 +358,8 @@ impl Studio {
                     });
                 }
             }
-            Action::Mode => {
-                self.pause();
-                self.beat_mode = !self.beat_mode;
-            }
-            Action::LoadKit => {
-                if !self.session.pattern.lanes.is_empty() {
-                    self.set_status("Remove the current pattern lanes before loading the kit");
-                    return;
-                }
-                let lanes = Pattern::kit();
-                self.store_undo();
-                for lane in &lanes {
-                    if let Some(sound) = built_in(&lane.sample) {
-                        self.audio.insert(lane.sample.clone(), Arc::new(sound));
-                    }
-                }
-                self.session.pattern = Pattern { bars: 1, lanes };
-            }
-            Action::BeatSample => {
-                if self.session.pattern.lanes.len() == MAX_LANES {
-                    return;
-                }
-                let chosen = self.sample.clone().or_else(|| dialogs.pick_audio_file());
-                if let Some(path) = chosen {
-                    let cached = self.audio.get(&path).cloned();
-                    let remaining = storage::MAX_PROJECT_AUDIO
-                        .saturating_sub(self.audio.values().map(|a| a.frames.len()).sum());
-                    self.job("Reading drum sample…", move || {
-                        let file = match cached {
-                            Some(file) => file,
-                            None => Arc::new(storage::decode(&path, remaining)?),
-                        };
-                        Ok(Job::BeatSample(path, file))
-                    });
-                }
-            }
-            Action::PlaceBeat => {
-                let start = self.snap(self.cursor);
-                let tracks = self.session.pattern.tracks(
-                    &self.audio,
-                    self.session.bpm,
-                    start,
-                    self.beat_repeats,
-                );
-                if tracks.is_empty() {
-                    self.set_status("Enable steps before placing the pattern");
-                    return;
-                }
-                self.pause();
-                self.store_undo();
-                let first_new_row = self.session.tracks.len();
-                self.session.tracks.extend(tracks);
-                self.session.ensure_ids();
-                self.track = self.session.tracks.get(first_new_row).map(|t| t.id);
-                self.selected = self
-                    .session
-                    .tracks
-                    .get(first_new_row)
-                    .and_then(|t| t.clips.first())
-                    .map(|c| c.id);
-                self.range = None;
-                self.view_start =
-                    start.saturating_sub(tempo::beat_frames(self.session.bpm) as usize);
-                self.beat_mode = false;
-                self.set_status("Pattern placed on new audio tracks");
-            }
             Action::NudgeLeft | Action::NudgeRight | Action::NudgeBack | Action::NudgeForward => {
-                if !self.beat_mode
-                    && self.range.is_none()
+                if self.range.is_none()
                     && self.drag.is_none()
                     && let Some(anchor) = self.selected
                 {
@@ -442,13 +370,13 @@ impl Studio {
                         Action::NudgeBack => -10 * unit,
                         _ => 10 * unit,
                     };
-                    let movement = self.plan_clip_move(anchor, 0, delta, None);
+                    let movement = self.plan_clip_move(anchor, 0, delta, None, false);
                     self.apply_clip_move(anchor, movement);
                 }
             }
-            Action::ZoomIn if !self.beat_mode => self.zoom_timeline(1.4, None),
-            Action::ZoomOut if !self.beat_mode => self.zoom_timeline(1.0 / 1.4, None),
-            Action::ZoomFit if !self.beat_mode => {
+            Action::ZoomIn => self.zoom_timeline(1.4, None),
+            Action::ZoomOut => self.zoom_timeline(1.0 / 1.4, None),
+            Action::ZoomFit => {
                 let (from, to) = self.range.unwrap_or((0, self.session.end()));
                 if to > from {
                     let rate = SAMPLE_RATE as f32;
@@ -461,7 +389,6 @@ impl Studio {
                     self.follow_playhead = false;
                 }
             }
-            Action::ZoomIn | Action::ZoomOut | Action::ZoomFit => {}
         }
     }
 }

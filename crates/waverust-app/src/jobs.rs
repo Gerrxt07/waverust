@@ -24,7 +24,6 @@ pub enum Job {
     Scanned(PathBuf, Vec<PathBuf>),
     Detected(Option<Tempo>),
     Exported(PathBuf),
-    BeatSample(PathBuf, Arc<Audio>),
 }
 
 pub fn spawn_job(

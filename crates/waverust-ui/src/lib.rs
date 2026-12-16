@@ -1,4 +1,3 @@
-pub mod beat_maker;
 pub mod dialogs;
 pub mod file_drop;
 pub mod library_panel;
@@ -10,7 +9,7 @@ pub mod toolbar;
 pub mod widgets;
 
 use dialogs::RfdDialogs;
-use eframe::egui::{self, Context, Frame, Margin, Stroke};
+use eframe::egui::{self, Context, Frame, Margin};
 use file_drop::FileDrop;
 use std::sync::Arc;
 use theme::Palette;
@@ -58,7 +57,7 @@ impl WaveRustApp {
 impl eframe::App for WaveRustApp {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.studio.poll();
-        if self.studio.playing || self.studio.beat_playing || self.studio.pending.is_some() {
+        if self.studio.playing || self.studio.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(32));
         }
         if ctx.input(|i| i.viewport().close_requested())
@@ -66,11 +65,7 @@ impl eframe::App for WaveRustApp {
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        let dropped = if self.studio.beat_mode {
-            None
-        } else {
-            FileDrop::read(ctx)
-        };
+        let dropped = FileDrop::read(ctx);
         let mut command = None;
         if let Some(key) = shortcuts::pressed(ctx) {
             if let Some(action) = self.studio.binding {
@@ -94,7 +89,7 @@ impl eframe::App for WaveRustApp {
             };
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(frame_theme));
         }
-        ctx.set_visuals(palette.visuals());
+        palette.apply(ctx);
 
         toolbar::command_bars(
             &mut self.studio,
@@ -105,14 +100,11 @@ impl eframe::App for WaveRustApp {
         );
         toolbar::status_bar(&self.studio, ctx, &palette);
 
-        egui::SidePanel::right("library")
-            .exact_width(232.0)
-            .frame(
-                Frame::new()
-                    .fill(palette.panel)
-                    .stroke(Stroke::new(1.0_f32, palette.hairline))
-                    .inner_margin(Margin::same(12)),
-            )
+        egui::SidePanel::left("browser")
+            .resizable(true)
+            .default_width(280.0)
+            .width_range(200.0..=560.0)
+            .frame(Frame::new().fill(palette.panel))
             .show(ctx, |ui| {
                 library_panel::library_panel(&mut self.studio, ui, &mut command);
             });
@@ -121,14 +113,10 @@ impl eframe::App for WaveRustApp {
             .frame(
                 Frame::new()
                     .fill(palette.canvas)
-                    .inner_margin(Margin::same(10)),
+                    .inner_margin(Margin::same(0)),
             )
             .show(ctx, |ui| {
-                if self.studio.beat_mode {
-                    beat_maker::beat_maker(&mut self.studio, ui, &mut command);
-                } else {
-                    timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
-                }
+                timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
             });
 
         if self.studio.settings {

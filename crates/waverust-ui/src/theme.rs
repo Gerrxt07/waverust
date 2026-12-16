@@ -1,8 +1,36 @@
-use eframe::egui::{Color32, CornerRadius, Margin, Stroke, Visuals};
+use eframe::egui::{
+    self, Color32, Context, CornerRadius, FontId, Margin, Stroke, TextStyle, Visuals, vec2,
+};
 use waverust_core::{Preferences, Theme};
+
+/// Layout metrics shared with Transit's studio chrome (points).
+pub const SPACE: f32 = 8.0;
+pub const RADIUS: f32 = 4.0;
+pub const RADIUS_SM: f32 = 2.0;
+pub const MENU_BAR_H: f32 = 32.0;
+pub const MENU_ITEM_H: f32 = 22.0;
+pub const TRANSPORT_H: f32 = 40.0;
+pub const STATUS_H: f32 = 22.0;
+pub const RULER_H: f32 = 34.0;
+pub const CLIP_NAME_H: f32 = 14.0;
+pub const TRACK_HEADER_W: f32 = 236.0;
+pub const TRACK_ROW_H: f32 = 88.0;
+pub const CONTROL_H: f32 = 26.0;
+pub const NEW_TRACK_H: f32 = 52.0;
 
 pub fn color(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+/// A 0..1 animation amount, or the static value when interface animation is disabled.
+pub fn animate(ctx: &Context, id: egui::Id, value: bool, enabled: bool) -> f32 {
+    if enabled {
+        ctx.animate_bool_with_time(id, value, 0.12)
+    } else if value {
+        1.0
+    } else {
+        0.0
+    }
 }
 
 pub struct Palette {
@@ -81,9 +109,9 @@ impl Palette {
         };
         visuals.override_text_color = Some(self.text);
         visuals.panel_fill = self.panel;
-        visuals.window_fill = self.chrome;
+        visuals.window_fill = self.panel;
         visuals.window_stroke = Stroke::new(1.0_f32, self.border);
-        visuals.window_corner_radius = CornerRadius::same(6);
+        visuals.window_corner_radius = CornerRadius::same(8);
         visuals.extreme_bg_color = self.recessed;
         visuals.faint_bg_color = self.recessed;
         visuals.popup_shadow = eframe::egui::Shadow {
@@ -96,21 +124,22 @@ impl Palette {
         visuals.selection.bg_fill = selected;
         visuals.selection.stroke = Stroke::new(1.0_f32, self.accent);
         let widgets = &mut visuals.widgets;
-        widgets.noninteractive.bg_fill = self.chrome;
+        widgets.noninteractive.bg_fill = self.panel;
         widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.hairline);
         widgets.noninteractive.fg_stroke.color = self.muted;
-        widgets.inactive.bg_fill = self.button;
+        widgets.inactive.bg_fill = self.elevated;
         widgets.inactive.weak_bg_fill = self.button;
         widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.hairline);
         widgets.inactive.fg_stroke.color = self.text;
         widgets.hovered.bg_fill = selected;
-        widgets.hovered.weak_bg_fill = selected;
-        widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.accent);
+        widgets.hovered.weak_bg_fill = self.elevated;
+        widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.hairline);
         widgets.hovered.fg_stroke.color = self.text;
         widgets.active.bg_fill = self.panel.lerp_to_gamma(self.accent, 0.34);
-        widgets.active.weak_bg_fill = self.panel.lerp_to_gamma(self.accent, 0.34);
+        widgets.active.weak_bg_fill = self.panel.lerp_to_gamma(self.accent, 0.30);
         widgets.active.bg_stroke = Stroke::new(1.0_f32, self.accent);
         widgets.active.fg_stroke.color = self.text;
+        widgets.open.weak_bg_fill = self.elevated;
         for style in [
             &mut widgets.noninteractive,
             &mut widgets.inactive,
@@ -118,24 +147,42 @@ impl Palette {
             &mut widgets.active,
             &mut widgets.open,
         ] {
-            style.corner_radius = CornerRadius::same(4);
+            style.corner_radius = CornerRadius::same(5);
         }
         visuals
     }
 
-    pub fn card_frame(&self) -> eframe::egui::Frame {
-        eframe::egui::Frame::new()
-            .fill(self.chrome)
-            .stroke(Stroke::new(1.0_f32, self.hairline))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(Margin::same(10))
+    /// Applies the palette and Transit's application-chrome metrics to the context.
+    pub fn apply(&self, ctx: &Context) {
+        ctx.set_visuals(self.visuals());
+        ctx.style_mut(|st| {
+            st.spacing.item_spacing = vec2(SPACE, SPACE / 2.0);
+            st.spacing.button_padding = vec2(12.0, 4.0);
+            st.spacing.interact_size.y = CONTROL_H;
+            st.spacing.menu_margin = Margin::same(4);
+            st.spacing.window_margin = Margin::same(SPACE as i8);
+            st.text_styles
+                .insert(TextStyle::Body, FontId::proportional(12.0));
+            st.text_styles
+                .insert(TextStyle::Button, FontId::proportional(12.0));
+            st.text_styles
+                .insert(TextStyle::Heading, FontId::proportional(14.0));
+        });
     }
 
-    pub fn readout_frame(&self) -> eframe::egui::Frame {
-        eframe::egui::Frame::new()
-            .fill(self.recessed)
+    pub fn card_frame(&self) -> egui::Frame {
+        egui::Frame::new()
+            .fill(self.panel)
             .stroke(Stroke::new(1.0_f32, self.hairline))
-            .corner_radius(CornerRadius::same(4))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(Margin::symmetric(14, 12))
+    }
+
+    pub fn readout_frame(&self) -> egui::Frame {
+        egui::Frame::new()
+            .fill(self.recessed)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(RADIUS as u8))
             .inner_margin(Margin::symmetric(8, 3))
     }
 
@@ -149,6 +196,26 @@ impl Palette {
 
     pub fn on_color(&self, bg: Color32) -> Color32 {
         contrast_ink(bg)
+    }
+
+    /// The lane fill for row `index` (Transit's alternating lane grounds).
+    pub fn lane(&self, index: usize) -> Color32 {
+        if index % 2 == 1 {
+            self.canvas.lerp_to_gamma(self.chrome, 0.32)
+        } else {
+            self.canvas
+        }
+    }
+
+    /// The track header fill for row `index`, selected or not.
+    pub fn header(&self, index: usize, selected: bool, tint: Color32) -> Color32 {
+        if selected {
+            self.chrome.lerp_to_gamma(tint, 0.18)
+        } else if index % 2 == 1 {
+            self.chrome.lerp_to_gamma(self.canvas, 0.20)
+        } else {
+            self.chrome
+        }
     }
 }
 

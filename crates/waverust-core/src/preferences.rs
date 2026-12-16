@@ -38,10 +38,6 @@ pub enum Action {
     RippleDelete,
     ClearRange,
     RangeTool,
-    Mode,
-    LoadKit,
-    BeatSample,
-    PlaceBeat,
     NudgeLeft,
     NudgeRight,
     NudgeBack,
@@ -49,7 +45,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 38] = [
         Self::Import,
         Self::Open,
         Self::Save,
@@ -84,10 +80,6 @@ impl Action {
         Self::RippleDelete,
         Self::ClearRange,
         Self::RangeTool,
-        Self::Mode,
-        Self::LoadKit,
-        Self::BeatSample,
-        Self::PlaceBeat,
         Self::NudgeLeft,
         Self::NudgeRight,
         Self::NudgeBack,
@@ -117,7 +109,7 @@ impl Action {
             Self::Redo => "Redo",
             Self::Analyze => "Detect tempo",
             Self::SetBeat => "Set beat at playhead",
-            Self::Snap => "Toggle beat snap",
+            Self::Snap => "Toggle snapping",
             Self::Settings => "Settings",
             Self::Library => "Choose sample folder",
             Self::Insert => "Insert selected sample",
@@ -130,10 +122,6 @@ impl Action {
             Self::RippleDelete => "Ripple delete range",
             Self::ClearRange => "Clear time selection",
             Self::RangeTool => "Switch Move / Select tool",
-            Self::Mode => "Switch Editor / Beat Maker",
-            Self::LoadKit => "Load drum kit",
-            Self::BeatSample => "Add sample to pattern",
-            Self::PlaceBeat => "Place pattern in editor",
             Self::NudgeLeft => "Nudge left 1 ms",
             Self::NudgeRight => "Nudge right 1 ms",
             Self::NudgeBack => "Nudge left 10 ms",
@@ -282,6 +270,14 @@ pub struct Preferences {
     pub light_colors: Appearance,
     pub dark_colors: Appearance,
     pub snap: bool,
+    pub snap_to_beat: bool,
+    pub snap_to_clip_edges: bool,
+    pub auto_overlap: bool,
+    pub auto_crossfade: bool,
+    pub drag_drop: bool,
+    pub cancel_drop_on_track_list: bool,
+    pub track_reorder: bool,
+    pub animations: bool,
     pub zoom_anchor: ZoomAnchor,
     #[serde(default)]
     fine_move_shortcuts: bool,
@@ -299,6 +295,14 @@ impl Default for Preferences {
             light_colors: Theme::Light.colors(),
             dark_colors: Theme::Dark.colors(),
             snap: true,
+            snap_to_beat: true,
+            snap_to_clip_edges: true,
+            auto_overlap: true,
+            auto_crossfade: true,
+            drag_drop: true,
+            cancel_drop_on_track_list: true,
+            track_reorder: true,
+            animations: true,
             zoom_anchor: ZoomAnchor::default(),
             fine_move_shortcuts: true,
         }
@@ -383,5 +387,37 @@ mod tests {
         assert_eq!(reopened.colors().accent, [180, 191, 204]);
         reopened.theme = Theme::Light;
         assert_eq!(reopened.colors().accent, [10, 20, 30]);
+    }
+
+    #[test]
+    fn editing_workflow_preferences_default_and_round_trip() {
+        let mut preferences: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(preferences.snap);
+        assert!(preferences.snap_to_beat);
+        assert!(preferences.snap_to_clip_edges);
+        assert!(preferences.auto_overlap);
+        assert!(preferences.auto_crossfade);
+        assert!(preferences.drag_drop);
+        assert!(preferences.cancel_drop_on_track_list);
+        assert!(preferences.track_reorder);
+        assert!(preferences.animations);
+        preferences.snap_to_beat = false;
+        preferences.snap_to_clip_edges = false;
+        preferences.auto_overlap = false;
+        preferences.auto_crossfade = false;
+        preferences.drag_drop = false;
+        preferences.cancel_drop_on_track_list = false;
+        preferences.track_reorder = false;
+        preferences.animations = false;
+        let saved = serde_json::to_string(&preferences).unwrap();
+        let reopened: Preferences = serde_json::from_str(&saved).unwrap();
+        assert!(!reopened.snap_to_beat);
+        assert!(!reopened.snap_to_clip_edges);
+        assert!(!reopened.auto_overlap);
+        assert!(!reopened.auto_crossfade);
+        assert!(!reopened.drag_drop);
+        assert!(!reopened.cancel_drop_on_track_list);
+        assert!(!reopened.track_reorder);
+        assert!(!reopened.animations);
     }
 }

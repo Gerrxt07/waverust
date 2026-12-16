@@ -25,6 +25,13 @@ pub struct MoveBy {
     pub frames: isize,
     pub rows: isize,
     pub guide: Option<usize>,
+    pub new_track: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FadeSide {
+    In,
+    Out,
 }
 
 pub struct Studio {
@@ -49,10 +56,10 @@ pub struct Studio {
     pub path: Option<PathBuf>,
     pub playing: bool,
     pub dirty: bool,
-    pub beat_mode: bool,
-    pub beat_playing: bool,
-    pub beat_repeats: usize,
-    pub beat_position: usize,
+    pub drag_free: bool,
+    pub track_drag: Option<TrackId>,
+    pub fade_drag: Option<(ClipId, FadeSide)>,
+    pub drop_cancelled: bool,
     pub range: Option<(usize, usize)>,
     pub range_start: Option<usize>,
     pub range_tool: bool,
@@ -112,10 +119,10 @@ impl Studio {
             path: None,
             playing: false,
             dirty: false,
-            beat_mode: false,
-            beat_playing: false,
-            beat_repeats: 1,
-            beat_position: 0,
+            drag_free: false,
+            track_drag: None,
+            fade_drag: None,
+            drop_cancelled: false,
             range: None,
             range_start: None,
             range_tool: false,
@@ -224,6 +231,10 @@ impl Studio {
         self.cursor = 0;
         self.view_start = 0;
         self.drag = None;
+        self.drag_free = false;
+        self.track_drag = None;
+        self.fade_drag = None;
+        self.drop_cancelled = false;
         self.group.clear();
         self.path = None;
         self.dirty = false;

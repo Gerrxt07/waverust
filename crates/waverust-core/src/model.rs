@@ -61,6 +61,10 @@ pub struct Clip {
     pub start: usize,
     pub offset: usize,
     pub length: usize,
+    #[serde(default)]
+    pub fade_in: usize,
+    #[serde(default)]
+    pub fade_out: usize,
 }
 
 impl Clip {
@@ -71,6 +75,8 @@ impl Clip {
             start,
             offset,
             length,
+            fade_in: 0,
+            fade_out: 0,
         }
     }
 
@@ -81,13 +87,35 @@ impl Clip {
     pub fn slice(&self, from: usize, to: usize) -> Option<Self> {
         let start = self.start.max(from);
         let end = self.end().min(to);
-        (start < end).then(|| Self {
-            id: ClipId::NONE,
-            path: self.path.clone(),
-            start,
-            offset: self.offset + start - self.start,
-            length: end - start,
+        (start < end).then(|| {
+            let length = end - start;
+            let fades = self.fades_for_slice(start, length);
+            Self {
+                id: ClipId::NONE,
+                path: self.path.clone(),
+                start,
+                offset: self.offset + start - self.start,
+                length,
+                fade_in: fades.0,
+                fade_out: fades.1,
+            }
         })
+    }
+
+    fn fades_for_slice(&self, from: usize, length: usize) -> (usize, usize) {
+        let left = from.saturating_sub(self.start);
+        let right = self.end().saturating_sub(from + length);
+        let fade_in = if left == 0 {
+            self.fade_in.min(length)
+        } else {
+            0
+        };
+        let fade_out = if right == 0 {
+            self.fade_out.min(length)
+        } else {
+            0
+        };
+        (fade_in, fade_out)
     }
 
     pub fn split(&mut self, frame: usize) -> Option<Self> {
@@ -95,15 +123,25 @@ impl Clip {
             return None;
         }
         let left = frame - self.start;
+        let right_length = self.length - left;
         let right = Self {
             id: ClipId::NONE,
             path: self.path.clone(),
             start: frame,
             offset: self.offset + left,
-            length: self.length - left,
+            length: right_length,
+            fade_in: 0,
+            fade_out: self.fade_out.min(right_length),
         };
         self.length = left;
+        self.fade_in = self.fade_in.min(left);
+        self.fade_out = 0;
         Some(right)
+    }
+
+    pub fn clamp_fades(&mut self) {
+        self.fade_in = self.fade_in.min(self.length);
+        self.fade_out = self.fade_out.min(self.length);
     }
 }
 
@@ -123,6 +161,36 @@ pub struct Track {
 impl Track {
     pub fn is_audible(&self, solo_active: bool) -> bool {
         !self.mute && (!solo_active || self.solo)
+    }
+
+    /// The fades to render for clip `index`: its own handles plus any overlap with neighbouring
+    /// clips when automatic crossfades are on (the earlier clip fades out, the later fades in).
+    pub fn effective_fades(&self, index: usize, auto_crossfade: bool) -> (usize, usize) {
+        let Some(clip) = self.clips.get(index) else {
+            return (0, 0);
+        };
+        let mut fade_in = clip.fade_in.min(clip.length);
+        let mut fade_out = clip.fade_out.min(clip.length);
+        if auto_crossfade {
+            for (other_index, other) in self.clips.iter().enumerate() {
+                if other_index == index {
+                    continue;
+                }
+                let overlap = clip
+                    .end()
+                    .min(other.end())
+                    .saturating_sub(clip.start.max(other.start));
+                if overlap == 0 {
+                    continue;
+                }
+                if other.start < clip.start {
+                    fade_in = fade_in.max(overlap);
+                } else if other.start > clip.start {
+                    fade_out = fade_out.max(overlap);
+                }
+            }
+        }
+        (fade_in.min(clip.length), fade_out.min(clip.length))
     }
 
     pub fn new(name: String, index: usize) -> Self {
@@ -267,6 +335,20 @@ impl Session {
         Some(self.tracks.remove(row))
     }
 
+    /// Moves the track at `from` so it ends up at `to` (clamped to the last row).
+    pub fn reorder_track(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.tracks.len() || self.tracks.len() < 2 {
+            return false;
+        }
+        let to = to.min(self.tracks.len() - 1);
+        if from == to {
+            return false;
+        }
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        true
+    }
+
     pub fn clip_location(&self, id: ClipId) -> Option<(usize, usize)> {
         if !id.is_valid() {
             return None;
@@ -350,6 +432,8 @@ impl Session {
                 (0.0..=2.0).contains(&track.gain)
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
+                            && clip.fade_in <= clip.length
+                            && clip.fade_out <= clip.length
                             && clip
                                 .start
                                 .checked_add(clip.length)
@@ -400,5 +484,30 @@ mod tests {
         assert_eq!(session.clip(cid).unwrap().length, 40);
         assert_eq!(session.clip(right_id).unwrap().start, 40);
         assert_eq!(session.clip(right_id).unwrap().length, 60);
+    }
+
+    #[test]
+    fn legacy_clips_default_fades_to_zero_and_reorder_keeps_ids() {
+        let legacy_json = r#"{
+            "bpm": 120.0,
+            "anchor": 0,
+            "tracks": [
+                {"name": "A", "color": [1,2,3], "waveform": [1,2,3], "gain": 1.0, "mute": false, "solo": false,
+                 "clips": [{"path": "a.wav", "start": 0, "offset": 0, "length": 100}]},
+                {"name": "B", "color": [1,2,3], "waveform": [1,2,3], "gain": 1.0, "mute": false, "solo": false, "clips": []}
+            ]
+        }"#;
+        let mut session: Session = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(session.tracks[0].clips[0].fade_in, 0);
+        assert_eq!(session.tracks[0].clips[0].fade_out, 0);
+        session.ensure_ids();
+        let (a, b) = (session.tracks[0].id, session.tracks[1].id);
+        assert!(session.reorder_track(0, 1));
+        assert_eq!(session.tracks[0].id, b);
+        assert_eq!(session.tracks[1].id, a);
+        assert_eq!(
+            session.clip_location(session.tracks[1].clips[0].id),
+            Some((1, 0))
+        );
     }
 }

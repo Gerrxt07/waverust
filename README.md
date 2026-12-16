@@ -4,7 +4,7 @@
 
 WaveRust is a native Rust editor for arranging original songs and local samples. It supports Apple Silicon macOS and 64-bit Windows.
 
-The top menu organizes project, editing, transport, track and analysis commands. Use the Editor and Beat Maker tabs to switch workspaces.
+The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with the sample browser on the left and Settings in the top menu bar.
 
 ## Make a remix
 
@@ -22,9 +22,7 @@ In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the pl
 
 ## Make a beat
 
-Open **Beat Maker** and load the built-in kick, snare and hat kit or add samples from the library. Each row is a drum lane and each square is a sixteenth note. Use up to four bars, set per-lane gain and mute, and listen with **Loop pattern**.
-
-Set the number of repetitions and choose **Place at editor playhead** to create ordinary audio tracks in the editor. The original pattern stays editable. To hear the new version in the arrangement, place it again. Saving the project keeps both the pattern and the placed clips.
+Projects created with the older Beat Maker workspace still open: their pattern data and any audio tracks placed from the pattern are preserved and editable as ordinary clips on the timeline.
 
 Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header. Muted tracks and tracks excluded by solo appear gray. Explicit mute still applies to soloed tracks.
 

@@ -43,31 +43,31 @@
 
 ## 3. Editor and workflow
 
-- [ ] Remove the separate Beat Maker mode and its UI.
-- [ ] Keep the audio timeline as the main editing workspace.
-- [ ] Preserve compatibility with previously saved Beat Maker projects and placed audio clips.
-- [ ] Add adjustable clip snapping.
-- [ ] Allow users to configure beat snapping, clip-edge snapping and automatic overlaps independently.
-- [ ] Allow Option on macOS and Alt on Windows to temporarily bypass snapping.
-- [ ] Preserve intentional overlaps after the modifier is released.
-- [ ] Add an easy new-track drop target.
-- [ ] Allow existing clips to be dragged onto the new-track drop target.
-- [ ] Add subtle UI motion for track and clip actions.
-- [ ] Animate drag-and-drop operations with clear floating and placement feedback.
-- [ ] Add small transitions for selection and common editing operations.
-- [ ] Move the "+ Track" button below the last track in the track list.
-- [ ] Allow imported files to be placed at the timeline start or exact drop position.
-- [ ] Allow file drops to be cancelled by moving the pointer into the far-left track-list area.
-- [ ] Ensure cancelled file drops do not import audio.
-- [ ] Allow track reordering by dragging track headers.
-- [ ] Show the track insertion point while dragging.
-- [ ] Renumber tracks after reordering.
-- [ ] Remove the top-right Import Audio, Export WAV and Settings controls.
-- [ ] Move Settings into the top menu bar beside Tracks, Tools and Analyze.
-- [ ] Keep import and export available through appropriate menus.
-- [ ] Persist snapping, overlap, drag-and-drop, cancellation, track-reorder and animation preferences.
-- [ ] Add optional automatic crossfades for overlapping clips.
-- [ ] Add adjustable fade handles directly to clips.
+- [x] Remove the separate Beat Maker mode and its UI.
+- [x] Keep the audio timeline as the main editing workspace.
+- [x] Preserve compatibility with previously saved Beat Maker projects and placed audio clips.
+- [x] Add adjustable clip snapping.
+- [x] Allow users to configure beat snapping, clip-edge snapping and automatic overlaps independently.
+- [x] Allow Option on macOS and Alt on Windows to temporarily bypass snapping.
+- [x] Preserve intentional overlaps after the modifier is released.
+- [x] Add an easy new-track drop target.
+- [x] Allow existing clips to be dragged onto the new-track drop target.
+- [x] Add subtle UI motion for track and clip actions.
+- [x] Animate drag-and-drop operations with clear floating and placement feedback.
+- [x] Add small transitions for selection and common editing operations.
+- [x] Move the "+ Track" button below the last track in the track list.
+- [x] Allow imported files to be placed at the timeline start or exact drop position.
+- [x] Allow file drops to be cancelled by moving the pointer into the far-left track-list area.
+- [x] Ensure cancelled file drops do not import audio.
+- [x] Allow track reordering by dragging track headers.
+- [x] Show the track insertion point while dragging.
+- [x] Renumber tracks after reordering.
+- [x] Remove the top-right Import Audio, Export WAV and Settings controls.
+- [x] Move Settings into the top menu bar beside Tracks, Tools and Analyze.
+- [x] Keep import and export available through appropriate menus.
+- [x] Persist snapping, overlap, drag-and-drop, cancellation, track-reorder and animation preferences.
+- [x] Add optional automatic crossfades for overlapping clips.
+- [x] Add adjustable fade handles directly to clips.
 
 ## 4. Audio recording
 

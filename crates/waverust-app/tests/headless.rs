@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use waverust_app::{AppEvent, ImportTarget, NoopDialogs, Studio};
 use waverust_audio::{AudioEngine, Mix, NullOutput};
-use waverust_core::{Action, Audio, Clip, Library, Preferences, SAMPLE_RATE, Track};
+use waverust_core::{
+    Action, Audio, Clip, Library, Pattern, Preferences, SAMPLE_RATE, Track, built_in,
+};
 use waverust_storage as storage;
 
 #[test]
@@ -39,10 +41,18 @@ fn copying_and_ripple_deleting_a_range_preserve_source_offsets() {
 
 #[test]
 fn kit_round_trips_as_editable_pattern_and_audio_tracks() -> waverust_audio::Result<()> {
-    let dialogs = NoopDialogs;
     let mut studio = Studio::with_preferences(Preferences::default());
-    studio.run(Action::LoadKit, &dialogs);
-    studio.run(Action::PlaceBeat, &dialogs);
+    let lanes = Pattern::kit();
+    for lane in &lanes {
+        if let Some(sound) = built_in(&lane.sample) {
+            studio.audio.insert(lane.sample.clone(), Arc::new(sound));
+        }
+    }
+    let pattern = Pattern { bars: 1, lanes };
+    let tracks = pattern.tracks(&studio.audio, studio.session.bpm, 0, 1);
+    studio.session.tracks.extend(tracks);
+    studio.session.ensure_ids();
+    studio.session.pattern = pattern;
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("beat.wave");
     storage::save(&path, &studio.session)?;
@@ -80,7 +90,7 @@ fn moves_two_tracks_as_one_edit_and_preserves_sample_alignment() {
 
     studio.pick_clips(1, None, true);
     studio.pick_clips(2, None, true);
-    let movement = studio.plan_clip_move(c1, 0, 5_530, Some(40));
+    let movement = studio.plan_clip_move(c1, 0, 5_530, Some(40), false);
     assert_eq!(movement.guide, Some(8_000));
     studio.apply_clip_move(c1, movement);
     assert_eq!(studio.clip(c1).unwrap().end(), 8_000);
@@ -93,6 +103,38 @@ fn moves_two_tracks_as_one_edit_and_preserves_sample_alignment() {
     studio.run(Action::Undo, &dialogs);
     assert_eq!(studio.clip(c1).unwrap().start, 2_000);
     assert_eq!(studio.clip(c2).unwrap().start, 2_123);
+}
+
+#[test]
+fn beat_and_clip_edge_snapping_and_free_moves_are_independent() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let track = studio.session.add_track("Snap".into());
+    let fixed = studio
+        .session
+        .insert_clip(track, Clip::new(PathBuf::from("a.wav"), 20_000, 0, 1000))
+        .unwrap();
+    let moving = studio
+        .session
+        .insert_clip(track, Clip::new(PathBuf::from("b.wav"), 0, 0, 1000))
+        .unwrap();
+    studio.pick_clips(0, Some(moving), false);
+    studio.preferences.auto_overlap = true;
+    studio.preferences.snap_to_beat = false;
+    studio.preferences.snap_to_clip_edges = true;
+    let _ = fixed;
+    // 120 BPM at 48 kHz has beats every 24 000 frames.
+    let edge = studio.plan_clip_move(moving, 0, 19_900, Some(250), false);
+    assert_eq!(edge.guide, Some(20_000));
+    assert_eq!(edge.frames, 20_000);
+    studio.preferences.snap_to_beat = true;
+    studio.preferences.snap_to_clip_edges = false;
+    let beat = studio.plan_clip_move(moving, 0, 23_700, Some(600), false);
+    assert_eq!(beat.guide, Some(24_000));
+    assert_eq!(beat.frames, 24_000);
+    studio.preferences.snap = false;
+    let unsnapped = studio.plan_clip_move(moving, 0, 19_900, Some(250), false);
+    assert_eq!(unsnapped.frames, 19_900);
+    assert_eq!(unsnapped.guide, None);
 }
 
 #[test]
@@ -124,7 +166,7 @@ fn stable_ids_survive_track_removal_and_cross_track_moves() {
 
     // Move c1 from track row 0 to row 1; c1 keeps its stable ClipId.
     studio.pick_clips(0, Some(c1), false);
-    let movement = studio.plan_clip_move(c1, 1, 50, None);
+    let movement = studio.plan_clip_move(c1, 1, 50, None, false);
     studio.apply_clip_move(c1, movement);
     assert_eq!(studio.clip_location(c1), Some((1, 1)));
     assert_eq!(studio.clip(c1).unwrap().start, 250);

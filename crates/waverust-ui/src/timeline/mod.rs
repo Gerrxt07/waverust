@@ -3,23 +3,40 @@ pub mod waveform;
 
 use crate::{
     file_drop::FileDrop,
-    theme::{Palette, color},
+    theme::{Palette, RULER_H, TRACK_HEADER_W, TRACK_ROW_H, animate, color},
     timeline::{
-        grid::{TimelineAxis, paint_timeline_grid, time},
-        waveform::{ClipAppearance, paint_clip},
+        grid::{TimelineAxis, paint_lane_grid, paint_timeline_grid, time},
+        waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, paint_clip},
     },
-    widgets::{capsule_divider, mini_badge, segmented_pair},
+    widgets::{field, mini_badge},
 };
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense,
+    Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
-use waverust_app::{ClipDrag, ImportTarget, Studio, editing::TrackEdit};
+use waverust_app::{ClipDrag, FadeSide, ImportTarget, Studio, editing::TrackEdit};
 use waverust_core::{Action, ClipId, MAX_FRAMES, SAMPLE_RATE};
 
-const HEADER: f32 = 202.0;
-const ROW: f32 = 100.0;
-const RULER: f32 = 36.0;
+const HEADER: f32 = TRACK_HEADER_W;
+const ROW: f32 = TRACK_ROW_H;
+const RULER: f32 = RULER_H;
+const FADE_ZONE: f32 = 12.0;
+const ADD_BTN_H: f32 = 26.0;
+
+fn fade_zone(shown: Rect, pos: egui::Pos2) -> Option<FadeSide> {
+    let body_top = shown.top() + CLIP_HEADER_HEIGHT.min(shown.height());
+    if shown.height() <= CLIP_HEADER_HEIGHT + 6.0 || pos.y < body_top {
+        return None;
+    }
+    let zone = FADE_ZONE.min(shown.width() / 3.0);
+    if pos.x <= shown.left() + zone {
+        Some(FadeSide::In)
+    } else if pos.x >= shown.right() - zone {
+        Some(FadeSide::Out)
+    } else {
+        None
+    }
+}
 
 pub fn arrangement(
     studio: &mut Studio,
@@ -28,82 +45,18 @@ pub fn arrangement(
     file_drop: Option<FileDrop>,
 ) {
     let palette = Palette::new(&studio.preferences);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 5.0;
-        if ui
-            .button(RichText::new("+ Track").size(12.0))
-            .on_hover_text("Add a new audio track")
-            .clicked()
-        {
-            *command = Some(Action::AddTrack);
-        }
-        capsule_divider(ui, &palette);
-        if segmented_pair(ui, &palette, "Move", "Select", studio.range_tool).is_some() {
-            *command = Some(Action::RangeTool);
-        }
-        capsule_divider(ui, &palette);
-        for (label, action, hint) in [
-            ("Cut", Action::Cut, "Click a clip or drag a time range"),
-            ("Copy", Action::Copy, "Click a clip or drag a time range"),
-            ("Paste", Action::Paste, "Copy or cut audio first"),
-            ("Split", Action::Split, "Place the playhead inside a clip"),
-            (
-                "Keep range",
-                Action::Crop,
-                "Drag a time range that contains audio",
-            ),
-            (
-                "Ripple delete",
-                Action::RippleDelete,
-                "Drag a time range to delete",
-            ),
-        ] {
-            if ui
-                .add_enabled(
-                    studio.can_edit(action),
-                    egui::Button::new(RichText::new(label).size(12.0)),
-                )
-                .on_disabled_hover_text(hint)
-                .on_hover_text(action.label())
-                .clicked()
-            {
-                *command = Some(action);
-            }
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            if ui
-                .button(RichText::new("Fit").size(12.0))
-                .on_hover_text("Fit selection or project")
-                .clicked()
-            {
-                *command = Some(Action::ZoomFit);
-            }
-            if ui
-                .button(RichText::new("+").size(12.0))
-                .on_hover_text("Zoom in")
-                .clicked()
-            {
-                *command = Some(Action::ZoomIn);
-            }
-            if ui
-                .button(RichText::new("−").size(12.0))
-                .on_hover_text("Zoom out")
-                .clicked()
-            {
-                *command = Some(Action::ZoomOut);
-            }
-            ui.label(RichText::new("Zoom").size(11.5).color(palette.muted));
-        });
-    });
-
-    let width = ui.available_width();
-    let timeline_width = (width - HEADER).max(1.0);
+    let prefs_anim = studio.preferences.animations;
+    let prefs_reorder = studio.preferences.track_reorder;
+    let prefs_drag_drop = studio.preferences.drag_drop;
+    let full = ui.max_rect();
+    let timeline_width = (full.width() - HEADER).max(1.0);
     studio.timeline_width = timeline_width;
-    let viewport = ui.available_rect_before_wrap();
+    let x = full.left() + HEADER;
+
+    // Wheel zoom and Shift-wheel pan.
     let pointer = ui.input(|input| input.pointer.hover_pos());
     let mut pan = 0.0;
-    if ui.rect_contains_pointer(viewport)
+    if ui.rect_contains_pointer(full)
         && let Some(pointer) = pointer
     {
         let (factor, horizontal) = ui.input_mut(|input| {
@@ -114,7 +67,7 @@ pub fn arrangement(
         });
         if factor != 1.0 || horizontal != 0.0 {
             studio.follow_playhead = false;
-            studio.zoom_timeline(factor, Some(pointer.x - viewport.left() - HEADER));
+            studio.zoom_timeline(factor, Some(pointer.x - full.left() - HEADER));
             pan = horizontal;
         }
     }
@@ -142,12 +95,11 @@ pub fn arrangement(
     studio.view_start = (studio.view_start as f64 - f64::from(pan / scale))
         .round()
         .clamp(0.0, max_start as f64) as usize;
-    if studio.drag.is_some()
+    if (studio.drag.is_some() || studio.fade_drag.is_some())
         && let Some(p) = ui.input(|i| i.pointer.interact_pos())
     {
-        let rect = ui.max_rect();
-        let left = rect.left() + HEADER;
-        let right = rect.right();
+        let left = full.left() + HEADER;
+        let right = full.right();
         let amount = (visible / 55).max(1);
         if p.x >= right - 28.0 && p.x <= right {
             studio.view_start = (studio.view_start + amount).min(max_start);
@@ -160,140 +112,220 @@ pub fn arrangement(
         }
     }
 
-    egui::TopBottomPanel::bottom("timeline_scroll")
-        .frame(
-            Frame::new()
-                .fill(palette.chrome)
-                .stroke(Stroke::new(1.0_f32, palette.hairline))
-                .inner_margin(Margin::symmetric(8, 3)),
-        )
-        .show_inside(ui, |ui| {
-            ui.spacing_mut().slider_width = ui.available_width() - 8.0;
-            let response = ui
-                .add_enabled(
-                    max_start > 0,
-                    egui::Slider::new(&mut studio.view_start, 0..=max_start).show_value(false),
-                )
-                .on_hover_text("Timeline position · Shift + scroll to pan");
-            if response.changed() {
-                studio.follow_playhead = false;
-            }
-        });
-    ui.add_space(4.0);
+    let axis = TimelineAxis {
+        left: x,
+        start: studio.view_start,
+        scale: f64::from(studio.zoom) / f64::from(SAMPLE_RATE),
+    };
+    let frame_for_x = |px: f32| axis.frame(px).round() as usize;
+    let x_for_frame = |frame: usize| axis.x(frame as f64);
+
+    let ruler = Rect::from_min_max(pos2(x, full.top()), pos2(full.right(), full.top() + RULER));
+    let corner = Rect::from_min_max(full.min, pos2(x, full.top() + RULER));
+    let tracks_view = Rect::from_min_max(pos2(full.left(), full.top() + RULER), full.max);
+
+    // Fixed chrome: canvas, header corner and ruler.
+    let root_painter = ui.painter().clone();
+    root_painter.rect_filled(full, 0, palette.canvas);
+    root_painter.rect_filled(corner, 0, palette.chrome);
+    root_painter.rect_filled(ruler, 0, palette.chrome);
+    root_painter.line_segment(
+        [corner.left_bottom(), corner.right_bottom()],
+        Stroke::new(1.0_f32, palette.hairline),
+    );
+    root_painter.line_segment(
+        [pos2(x - 0.5, full.top()), pos2(x - 0.5, full.bottom())],
+        Stroke::new(1.0_f32, palette.hairline),
+    );
+    root_painter.text(
+        pos2(corner.left() + 12.0, corner.center().y),
+        Align2::LEFT_CENTER,
+        "Tracks",
+        FontId::proportional(11.5),
+        palette.muted,
+    );
+    root_painter.text(
+        pos2(corner.right() - 8.0, corner.center().y),
+        Align2::RIGHT_CENTER,
+        studio.session.tracks.len().to_string(),
+        FontId::monospace(10.5),
+        palette.muted,
+    );
+    paint_timeline_grid(
+        &root_painter.with_clip_rect(ruler),
+        axis,
+        ruler,
+        ruler.bottom(),
+        &studio.session,
+        &palette,
+    );
+    let cursor_x_root = x_for_frame(studio.cursor);
+    if (x..=full.right()).contains(&cursor_x_root) {
+        let cursor_color = palette.playhead;
+        root_painter.line_segment(
+            [
+                pos2(cursor_x_root, ruler.top() + 8.0),
+                pos2(cursor_x_root, ruler.bottom()),
+            ],
+            Stroke::new(1.5_f32, cursor_color),
+        );
+        root_painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(cursor_x_root - 5.0, ruler.top() + 2.0),
+                pos2(cursor_x_root + 5.0, ruler.top() + 2.0),
+                pos2(cursor_x_root + 5.0, ruler.top() + 7.0),
+                pos2(cursor_x_root, ruler.top() + 12.0),
+                pos2(cursor_x_root - 5.0, ruler.top() + 7.0),
+            ],
+            cursor_color,
+            Stroke::NONE,
+        ));
+    }
+
+    // Ruler interactions happen outside the scrolling track area so the ruler stays fixed.
+    let ruler_response = ui
+        .interact(ruler, ui.id().with("ruler"), Sense::click_and_drag())
+        .on_hover_text("Click to seek. Drag to select a time range on the active track.");
+    let mut drag_range = None;
+    let mut finish_range = false;
+    let mut seek = None;
+    let pending = studio.pending.is_some();
+    if ruler_response.drag_started()
+        && let Some(press) = ui.input(|i| i.pointer.press_origin())
+    {
+        studio.range_start = Some(frame_for_x(press.x));
+    }
+    if ruler_response.dragged() || ruler_response.drag_stopped() {
+        drag_range = studio.range_start.zip(
+            ui.input(|i| i.pointer.interact_pos())
+                .map(|p| frame_for_x(p.x)),
+        );
+    }
+    if ruler_response.clicked() {
+        seek = ruler_response
+            .interact_pointer_pos()
+            .map(|p| frame_for_x(p.x));
+    }
+    finish_range |= ruler_response.drag_stopped();
+
+    // File-drop cancellation in the far-left track-list area.
+    if file_drop.is_none() {
+        studio.drop_cancelled = false;
+    }
+    let drop_enabled = prefs_drag_drop;
+    let cancel_zone = Rect::from_min_max(full.min, pos2(x - 0.5, full.bottom()));
+    let drop_position = file_drop.as_ref().and_then(|drop| drop.position);
+    if file_drop.is_some()
+        && drop_enabled
+        && studio.preferences.cancel_drop_on_track_list
+        && drop_position.is_some_and(|position| cancel_zone.contains(position))
+    {
+        studio.drop_cancelled = true;
+    }
+    let drop_cancelled_now = file_drop.is_some() && drop_enabled && studio.drop_cancelled;
+    let drop_hover = file_drop
+        .as_ref()
+        .and_then(|drop| drop.position)
+        .filter(|_| drop_enabled && !studio.drop_cancelled);
 
     let count = studio.session.tracks.len();
     let mut import_target = None;
     let mut remove_track = None;
-    let body_height = ui.available_height();
+    let mut selected: Option<(usize, Option<ClipId>, Option<usize>)> = None;
+    let mut edit = None;
+    let mut clip_press = None;
+    let mut drag_range_lane = false;
+    let mut range_row = None;
+    let extend = ui.input(|i| i.modifiers.shift);
+    let alt = ui.input(|i| i.modifiers.alt);
+    let released = ui.input(|i| i.pointer.any_released());
+    let primary_down = ui.input(|i| i.pointer.primary_down());
+    let pointer = ui.input(|i| i.pointer.interact_pos());
+    let solo_active = studio.session.solo_active();
+
+    let mut content_ui = ui.new_child(
+        UiBuilder::new()
+            .max_rect(tracks_view)
+            .layout(Layout::top_down(Align::Min)),
+    );
+    content_ui.set_clip_rect(tracks_view.intersect(ui.clip_rect()));
+
     egui::ScrollArea::vertical()
         .scroll_source(
             egui::scroll_area::ScrollSource::SCROLL_BAR
                 | egui::scroll_area::ScrollSource::MOUSE_WHEEL,
         )
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let height = (RULER + ROW * (count + 1) as f32).max(body_height);
-            let size = vec2(width, height);
-            let (_, rect) = ui.allocate_space(size);
-            let x = rect.left() + HEADER;
-            let grid = Rect::from_min_max(pos2(x, rect.top()), rect.right_bottom());
-            let ruler = Rect::from_min_size(grid.min, vec2(timeline_width, RULER));
-            let track_header_top = Rect::from_min_size(
-                rect.min,
-                vec2(HEADER - 6.0, RULER),
+        .show(&mut content_ui, |ui| {
+            let content_height = (ROW * (count + 1) as f32).max(tracks_view.height());
+            let (_, alloc) = ui.allocate_space(vec2(full.width(), content_height));
+            let rect = Rect::from_min_size(
+                pos2(full.left(), alloc.top()),
+                vec2(full.width(), content_height),
             );
-            let lanes = Rect::from_min_size(
-                ruler.left_bottom(),
-                vec2(timeline_width, ROW * count.max(1) as f32),
-            );
-            let drop_zone =
-                Rect::from_min_max(ruler.left_bottom(), grid.max).intersect(ui.clip_rect());
-            let painter = ui.painter_at(grid);
-            let axis = TimelineAxis {
-                left: x,
-                start: studio.view_start,
-                scale: f64::from(studio.zoom) / f64::from(SAMPLE_RATE),
-            };
-            let x_for_frame = |frame: usize| axis.x(frame as f64);
-            let frame_for_x = |x: f32| axis.frame(x).round() as usize;
-            let cursor_x = x_for_frame(studio.cursor);
+            let rows_top = rect.top();
+            let rows_bottom = rows_top + ROW * count as f32;
+            let new_track_top = rows_bottom;
+            let lanes = Rect::from_min_max(pos2(x, rows_top), pos2(full.right(), rows_bottom));
+            let new_track_lane = Rect::from_min_size(pos2(x, new_track_top), vec2(timeline_width, ROW));
+            let new_track_area = Rect::from_min_size(pos2(full.left(), new_track_top), vec2(full.width(), ROW));
+            let painter = ui.painter().clone();
 
-            // Top-left header cell above track list
-            ui.painter().rect_filled(track_header_top, 4, palette.chrome);
-            ui.painter().rect_stroke(
-                track_header_top,
-                4,
-                Stroke::new(1.0_f32, palette.hairline),
-                StrokeKind::Inside,
-            );
-            ui.painter().text(
-                pos2(track_header_top.left() + 10.0, track_header_top.center().y),
-                Align2::LEFT_CENTER,
-                "Tracks",
-                FontId::proportional(12.5),
-                palette.text,
-            );
-            ui.painter().text(
-                pos2(track_header_top.right() - 10.0, track_header_top.center().y),
-                Align2::RIGHT_CENTER,
-                format!("{count}"),
-                FontId::monospace(11.0),
-                palette.muted,
-            );
-
-            // Ruler surface & grid
-            painter.rect_filled(ruler, 0, palette.chrome);
-            painter.line_segment(
-                [ruler.left_bottom(), ruler.right_bottom()],
-                Stroke::new(1.0_f32, palette.hairline),
-            );
-            paint_timeline_grid(&painter, axis, ruler, lanes.bottom(), &studio.session, &palette);
-
-            let ruler_response = ui
-                .interact(ruler, ui.id().with("ruler"), Sense::click_and_drag())
-                .on_hover_text(
-                    "Click to seek. Drag to select a time range on the active track.",
+            // Lane grounds first, then the beat grid, then rows, headers and clips.
+            for row in 0..count {
+                let y = rows_top + row as f32 * ROW;
+                let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
+                let track = &studio.session.tracks[row];
+                let audible = track.is_audible(solo_active);
+                let tint = if audible {
+                    color(track.color)
+                } else {
+                    palette.inactive_track()
+                };
+                let ground = if audible {
+                    palette.lane(row)
+                } else {
+                    palette
+                        .lane(row)
+                        .lerp_to_gamma(palette.inactive_track(), 0.16)
+                };
+                painter.rect_filled(lane, 0, ground);
+                if audible && studio.is_track_selected(track.id) {
+                    let amount = animate(
+                        ui.ctx(),
+                        ui.id().with(("track_lane_active", track.id)),
+                        true,
+                        prefs_anim,
+                    );
+                    painter.rect_filled(lane, 0, tint.gamma_multiply(0.05 * amount));
+                }
+                painter.line_segment(
+                    [lane.left_bottom(), lane.right_bottom()],
+                    Stroke::new(1.0_f32, palette.hairline),
                 );
-            if ruler_response.drag_started()
-                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            {
-                studio.range_start = Some(frame_for_x(press.x));
             }
-            let mut drag_range = if ruler_response.dragged() || ruler_response.drag_stopped() {
-                studio
-                    .range_start
-                    .zip(ui.input(|i| i.pointer.interact_pos()).map(|p| frame_for_x(p.x)))
-            } else {
-                None
-            };
-            let seek = ruler_response
-                .interact_pointer_pos()
-                .filter(|_| ruler_response.clicked())
-                .map(|p| frame_for_x(p.x));
-            let mut finish_range = ruler_response.drag_stopped();
-            let pending = studio.pending.is_some();
-            let mut selected: Option<(usize, Option<ClipId>, Option<usize>)> = None;
-            let mut edit = None;
-            let mut clip_press = None;
-            let extend = ui.input(|i| i.modifiers.shift);
-            let free = ui.input(|i| i.modifiers.alt);
-            let released = ui.input(|i| i.pointer.any_released());
-            let pointer = ui.input(|i| i.pointer.interact_pos());
-            let mut range_row = None;
-            let layout = egui::Layout::top_down(egui::Align::Min);
-            let solo_active = studio.session.solo_active();
+            if rows_bottom > rows_top {
+                let grid_clip = Rect::from_min_max(pos2(x, rows_top), pos2(full.right(), rows_bottom))
+                    .intersect(ui.clip_rect());
+                paint_lane_grid(
+                    &painter.with_clip_rect(grid_clip),
+                    axis,
+                    Rect::from_min_max(pos2(x, rows_top), pos2(full.right(), rows_bottom)),
+                    rows_top,
+                    rows_bottom,
+                    &studio.session,
+                    &palette,
+                );
+            }
 
             for row in 0..count {
-                let y = lanes.top() + row as f32 * ROW;
+                let y = rows_top + row as f32 * ROW;
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
-                let header = Rect::from_min_size(
-                    pos2(rect.left(), y + 2.0),
-                    vec2(HEADER - 6.0, ROW - 4.0),
-                );
+                let header = Rect::from_min_size(pos2(full.left(), y), vec2(HEADER, ROW));
                 if !ui.is_rect_visible(header.union(lane)) {
                     continue;
                 }
-                let track = &studio.session.tracks[row];
+                let track = studio.session.tracks[row].clone();
                 let track_id = track.id;
                 let audible = track.is_audible(solo_active);
                 let tint = if audible {
@@ -302,45 +334,53 @@ pub fn arrangement(
                     palette.inactive_track()
                 };
                 let is_active_track = studio.track == Some(track_id);
+                let active_amount = animate(
+                    ui.ctx(),
+                    ui.id().with(("track_active", track_id)),
+                    is_active_track,
+                    prefs_anim,
+                );
+                let header_selected = studio.is_track_selected(track_id);
+                let clip_count = track.clips.len();
 
-                if !audible {
-                    painter.rect_filled(lane, 0, palette.inactive_track().gamma_multiply(0.14));
-                } else if is_active_track {
-                    painter.rect_filled(lane, 0, tint.gamma_multiply(0.05));
-                }
-
-                let header_fill = if is_active_track {
-                    palette.chrome.lerp_to_gamma(tint, 0.14)
-                } else if !audible {
-                    palette.canvas.lerp_to_gamma(palette.inactive_track(), 0.22)
+                let base_header = if row % 2 == 1 {
+                    palette.chrome.lerp_to_gamma(palette.canvas, 0.16)
                 } else {
                     palette.chrome
                 };
-                let header_border = if is_active_track {
-                    tint.gamma_multiply(0.6)
+                let header_fill = if !audible {
+                    base_header.lerp_to_gamma(palette.inactive_track(), 0.15)
                 } else {
-                    palette.hairline
+                    base_header.lerp_to_gamma(tint, 0.18 * active_amount)
                 };
-                ui.painter().rect_filled(header, 4, header_fill);
-                ui.painter()
-                    .rect_stroke(header, 4, Stroke::new(1.0_f32, header_border), StrokeKind::Inside);
-                ui.painter().rect_filled(
-                    Rect::from_min_size(header.min, vec2(4.0, header.height())),
-                    CornerRadius {
-                        nw: 4,
-                        ne: 0,
-                        sw: 4,
-                        se: 0,
-                    },
-                    tint,
+                painter.rect_filled(header, 0, header_fill);
+                painter.rect_filled(
+                    Rect::from_min_size(header.min, vec2(5.0, ROW)),
+                    0,
+                    if audible { tint } else { palette.inactive_track() },
+                );
+                painter.line_segment(
+                    [header.left_bottom(), header.right_bottom()],
+                    Stroke::new(1.0_f32, palette.hairline),
+                );
+                painter.line_segment(
+                    [header.right_top(), header.right_bottom()],
+                    Stroke::new(1.0_f32, palette.hairline),
                 );
 
-                let mut header_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt(("track", track_id))
-                        .max_rect(header.shrink2(vec2(10.0, 6.0)))
-                        .layout(layout),
+                // The whole header background is a drag grip for reordering tracks.
+                let header_response = ui.interact(
+                    header,
+                    ui.id().with(("track_header", track_id)),
+                    Sense::click_and_drag(),
                 );
+                if prefs_reorder && !pending && header_response.drag_started() {
+                    studio.track_drag = Some(track_id);
+                }
+                if prefs_reorder && header_response.hovered() && studio.track_drag.is_none() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+
                 let mut name_buf = track.name.clone();
                 let mut gain = track.gain;
                 let mut mute = track.mute;
@@ -348,130 +388,221 @@ pub fn arrangement(
                 let mut track_color = track.color;
                 let mut waveform_color = track.waveform;
                 let mut changed = false;
-                let header_selected = studio.is_track_selected(track_id);
-                let clip_count = track.clips.len();
 
-                header_ui.add_enabled_ui(!pending, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    ui.horizontal(|ui| {
-                        let num_fill = if header_selected {
-                            tint.gamma_multiply(0.32)
+                // Row number (doubles as "select all clips on this track").
+                let number_rect = Rect::from_min_size(
+                    pos2(header.left() + 12.0, header.top() + 5.0),
+                    vec2(24.0, 16.0),
+                );
+                let number_response = ui.interact(
+                    number_rect,
+                    ui.id().with(("track_num", track_id)),
+                    Sense::click(),
+                );
+                let num_fill = if header_selected {
+                    tint.gamma_multiply(0.32)
+                } else if number_response.hovered() {
+                    palette.button
+                } else {
+                    palette.recessed
+                };
+                painter.rect_filled(number_rect, CornerRadius::same(3), num_fill);
+                painter.rect_stroke(
+                    number_rect,
+                    CornerRadius::same(3),
+                    Stroke::new(
+                        1.0_f32,
+                        if header_selected {
+                            tint
                         } else {
-                            palette.recessed
-                        };
-                        if ui
-                            .add_sized(
-                                [24.0, 20.0],
-                                egui::Button::new(
-                                    RichText::new(format!("{:02}", row + 1))
-                                        .monospace()
-                                        .size(11.0)
-                                        .color(if header_selected {
-                                            palette.text
-                                        } else {
-                                            palette.muted
-                                        }),
-                                )
-                                .fill(num_fill)
-                                .stroke(Stroke::new(
-                                    1.0_f32,
-                                    if header_selected {
-                                        tint
-                                    } else {
-                                        palette.hairline
-                                    },
-                                ))
-                                .corner_radius(CornerRadius::same(3)),
-                            )
-                            .on_hover_text(
-                                "Select all clips on this track · Shift-click to add or remove a track",
-                            )
-                            .clicked()
-                        {
-                            selected = Some((row, None, None));
-                        }
-                        changed |= ui
-                            .add(
-                                egui::TextEdit::singleline(&mut name_buf)
-                                    .frame(false)
-                                    .desired_width(104.0),
-                            )
-                            .changed();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(
-                                    !pending,
-                                    egui::Button::new(
-                                        RichText::new("×").size(12.0).color(palette.muted),
-                                    )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::NONE)
-                                    .small(),
-                                )
-                                .on_hover_text("Remove track")
-                                .clicked()
-                            {
-                                remove_track = Some(row);
-                            }
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        if mini_badge(ui, &palette, "M", mute, palette.mute, "Mute").clicked() {
-                            mute = !mute;
-                            changed = true;
-                        }
-                        if mini_badge(ui, &palette, "S", solo, palette.solo, "Solo").clicked() {
-                            solo = !solo;
-                            changed = true;
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            Frame::new()
-                                .fill(palette.recessed)
-                                .stroke(Stroke::new(1.0_f32, palette.hairline))
-                                .corner_radius(CornerRadius::same(3))
-                                .inner_margin(Margin::symmetric(5, 1))
-                                .show(ui, |ui| {
-                                    changed |= ui
-                                        .add(
-                                            egui::DragValue::new(&mut gain)
-                                                .range(0.0..=2.0)
-                                                .speed(0.01)
-                                                .fixed_decimals(2)
-                                                .prefix("Gain "),
-                                        )
-                                        .changed();
-                                });
-                        });
-                    });
-                    ui.horizontal(|ui| {
-                        changed |= ui
+                            palette.hairline
+                        },
+                    ),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    number_rect.center(),
+                    Align2::CENTER_CENTER,
+                    format!("{:02}", row + 1),
+                    FontId::monospace(10.5),
+                    if header_selected {
+                        palette.text
+                    } else {
+                        palette.muted
+                    },
+                );
+                let number_response = number_response.on_hover_text(
+                    "Select all clips on this track · Shift-click to add or remove a track · Drag the header to reorder",
+                );
+                if number_response.clicked() && !pending {
+                    selected = Some((row, None, None));
+                }
+
+                // Track name field.
+                let name_rect = Rect::from_min_max(
+                    pos2(header.left() + 40.0, header.top() + 4.0),
+                    pos2(header.right() - 72.0, header.top() + 22.0),
+                );
+                let mut name_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("track_name", track_id))
+                        .max_rect(name_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                name_ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                {
+                    let visuals = name_ui.visuals_mut();
+                    visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                    visuals.widgets.inactive.bg_stroke = Stroke::NONE;
+                    visuals.widgets.hovered.weak_bg_fill = palette.button;
+                    visuals.widgets.hovered.bg_stroke = Stroke::NONE;
+                    visuals.widgets.active.weak_bg_fill = palette.recessed;
+                    visuals.widgets.active.bg_stroke = Stroke::NONE;
+                }
+                name_ui.add_enabled_ui(!pending, |ui| {
+                    changed |= ui
+                        .add(
+                            egui::TextEdit::singleline(&mut name_buf)
+                                .frame(false)
+                                .margin(Margin::symmetric(2, 1))
+                                .font(FontId::proportional(12.0))
+                                .desired_width(name_rect.width() - 4.0),
+                        )
+                        .on_hover_text("Track name")
+                        .changed();
+                });
+
+                // M / S toggles and remove button.
+                let mute_rect = Rect::from_min_size(
+                    pos2(header.right() - 69.0, header.top() + 5.0),
+                    vec2(19.0, 16.0),
+                );
+                let solo_rect = Rect::from_min_size(
+                    pos2(header.right() - 47.0, header.top() + 5.0),
+                    vec2(19.0, 16.0),
+                );
+                let remove_rect = Rect::from_min_size(
+                    pos2(header.right() - 23.0, header.top() + 5.0),
+                    vec2(16.0, 16.0),
+                );
+                let mut mute_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("mute", track_id))
+                        .max_rect(mute_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                if mini_badge(&mut mute_ui, &palette, "M", mute, palette.mute, "Mute").clicked()
+                    && !pending
+                {
+                    mute = !mute;
+                    changed = true;
+                }
+                let mut solo_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("solo", track_id))
+                        .max_rect(solo_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                if mini_badge(&mut solo_ui, &palette, "S", solo, palette.solo, "Solo").clicked()
+                    && !pending
+                {
+                    solo = !solo;
+                    changed = true;
+                }
+                let remove_response = ui
+                    .interact(
+                        remove_rect,
+                        ui.id().with(("track_remove", track_id)),
+                        Sense::click(),
+                    )
+                    .on_hover_text("Remove track");
+                painter.text(
+                    remove_rect.center(),
+                    Align2::CENTER_CENTER,
+                    "×",
+                    FontId::proportional(13.0),
+                    if remove_response.hovered() {
+                        palette.text
+                    } else {
+                        palette.muted
+                    },
+                );
+                if remove_response.clicked() && !pending {
+                    remove_track = Some(row);
+                }
+
+                // Subtitle and gain readout.
+                let tag = if mute {
+                    "Muted".to_string()
+                } else if !audible {
+                    "Dimmed".to_string()
+                } else if clip_count == 1 {
+                    "1 clip".to_string()
+                } else {
+                    format!("{clip_count} clips")
+                };
+                painter.text(
+                    pos2(header.left() + 12.0, header.top() + 30.0),
+                    Align2::LEFT_CENTER,
+                    format!("Audio · {tag}"),
+                    FontId::proportional(10.5),
+                    palette.muted,
+                );
+                let gain_rect = Rect::from_min_size(
+                    pos2(header.right() - 76.0, header.top() + 22.0),
+                    vec2(68.0, 17.0),
+                );
+                let mut gain_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("gain", track_id))
+                        .max_rect(gain_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                gain_ui.spacing_mut().interact_size.y = 16.0;
+                field(&mut gain_ui, &palette, |ui| {
+                    changed |= ui
+                        .add_enabled(
+                            !pending,
+                            egui::DragValue::new(&mut gain)
+                                .range(0.0..=2.0)
+                                .speed(0.01)
+                                .fixed_decimals(2)
+                                .prefix("Gain "),
+                        )
+                        .changed();
+                });
+
+                // Track and waveform color pickers.
+                let color_rect = Rect::from_min_size(
+                    pos2(header.left() + 12.0, header.top() + 44.0),
+                    vec2(HEADER - 24.0, 18.0),
+                );
+                let mut color_ui = ui.new_child(
+                    UiBuilder::new()
+                        .id_salt(("track_colors", track_id))
+                        .max_rect(color_rect)
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                color_ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
+                changed |= color_ui
+                    .add_enabled_ui(!pending, |ui| {
+                        let a = ui
                             .color_edit_button_srgb(&mut track_color)
                             .on_hover_text("Track and clip color")
                             .changed();
-                        changed |= ui
+                        let b = ui
                             .color_edit_button_srgb(&mut waveform_color)
                             .on_hover_text("Waveform color")
                             .changed();
                         ui.label(
                             RichText::new("Track / Wave")
                                 .color(palette.muted)
-                                .size(10.5),
+                                .size(10.0),
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let tag = if mute {
-                                "Muted".into()
-                            } else if !audible {
-                                "Dimmed".into()
-                            } else if clip_count == 1 {
-                                "1 clip".into()
-                            } else {
-                                format!("{clip_count} clips")
-                            };
-                            ui.label(RichText::new(tag).monospace().size(10.0).color(palette.muted));
-                        });
-                    });
-                });
-                if changed {
+                        a || b
+                    })
+                    .inner;
+                if changed && !pending {
                     edit = Some((
                         row,
                         TrackEdit {
@@ -485,10 +616,7 @@ pub fn arrangement(
                     ));
                 }
 
-                painter.line_segment(
-                    [lane.left_bottom(), lane.right_bottom()],
-                    Stroke::new(1.0_f32, palette.hairline),
-                );
+                // Lane interactions.
                 let lane_response = ui.interact(
                     lane,
                     ui.id().with(("lane", track_id)),
@@ -518,16 +646,17 @@ pub fn arrangement(
                             ui.input(|i| i.pointer.interact_pos())
                                 .map(|p| frame_for_x(p.x)),
                         );
+                        drag_range_lane = true;
                         finish_range |= lane_response.drag_stopped();
                     }
                 }
 
-                for clip in &track.clips {
+                for (clip_index, clip) in track.clips.iter().enumerate() {
                     let bounds = Rect::from_min_max(
-                        pos2(x_for_frame(clip.start), y + 6.0),
+                        pos2(x_for_frame(clip.start), y + 4.0),
                         pos2(
                             x_for_frame(clip.end()).max(x_for_frame(clip.start) + 4.0),
-                            y + ROW - 6.0,
+                            y + ROW - 4.0,
                         ),
                     );
                     let shown = bounds.intersect(lane);
@@ -536,6 +665,14 @@ pub fn arrangement(
                     }
                     let active =
                         studio.selected == Some(clip.id) || studio.group.contains(&clip.id);
+                    let selection = animate(
+                        ui.ctx(),
+                        ui.id().with(("clip_sel", clip.id)),
+                        active,
+                        prefs_anim,
+                    );
+                    let (fade_in, fade_out) =
+                        track.effective_fades(clip_index, studio.preferences.auto_crossfade);
                     paint_clip(
                         &painter,
                         shown,
@@ -543,12 +680,15 @@ pub fn arrangement(
                         &studio.audio,
                         &palette,
                         ClipAppearance {
-                            track,
+                            track: &track,
                             clip,
                             start: clip.start,
                             selected: active,
+                            selection,
                             audible,
                             moving: false,
+                            fade_in,
+                            fade_out,
                         },
                     );
 
@@ -561,8 +701,17 @@ pub fn arrangement(
                         Sense::click_and_drag(),
                     );
                     let response = response.on_hover_text(
-                        "Drag to move · Shift-click to group · Alt-drag for free placement",
+                        "Drag to move · Drag a corner handle for fades · Shift-click to group · Alt-drag for free placement",
                     );
+                    if response.hovered()
+                        && let Some(hover) = response.hover_pos()
+                    {
+                        if fade_zone(shown, hover).is_some() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                        } else if prefs_drag_drop {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                        }
+                    }
                     if response.clicked()
                         && let Some(p) = response.interact_pointer_pos()
                     {
@@ -574,85 +723,135 @@ pub fn arrangement(
                     }
                     if response.drag_started()
                         && !pending
+                        && studio.fade_drag.is_none()
                         && let Some(press) = ui.input(|i| i.pointer.press_origin())
                     {
-                        clip_press = Some(ClipDrag {
-                            anchor: clip.id,
-                            press_frame: frame_for_x(press.x),
-                        });
+                        if let Some(side) = fade_zone(shown, press) {
+                            if studio.selected != Some(clip.id)
+                                && !studio.group.contains(&clip.id)
+                            {
+                                studio.pick_clips(row, Some(clip.id), false);
+                            }
+                            studio.store_undo();
+                            studio.fade_drag = Some((clip.id, side));
+                        } else if prefs_drag_drop {
+                            clip_press = Some(ClipDrag {
+                                anchor: clip.id,
+                                press_frame: frame_for_x(press.x),
+                            });
+                        }
+                    }
+                }
+
+                // Automatic crossfade X over overlapping clips on this track.
+                if studio.preferences.auto_crossfade && track.clips.len() > 1 {
+                    let cross_painter = painter.with_clip_rect(lane.intersect(ui.clip_rect()));
+                    for i in 0..track.clips.len() {
+                        for j in i + 1..track.clips.len() {
+                            let a = &track.clips[i];
+                            let b = &track.clips[j];
+                            let overlap_start = a.start.max(b.start);
+                            let overlap_end = a.end().min(b.end());
+                            if overlap_start < overlap_end {
+                                let left = x_for_frame(overlap_start);
+                                let right = x_for_frame(overlap_end);
+                                if right > left {
+                                    let top = y + 6.0;
+                                    let bottom = y + ROW - 6.0;
+                                    let line_color = palette.text.gamma_multiply(0.55);
+                                    cross_painter.line_segment(
+                                        [pos2(left, top), pos2(right, bottom)],
+                                        Stroke::new(1.2_f32, line_color),
+                                    );
+                                    cross_painter.line_segment(
+                                        [pos2(left, bottom), pos2(right, top)],
+                                        Stroke::new(1.2_f32, line_color),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            let new_track_top = ruler.bottom() + count as f32 * ROW;
-            let new_track = Rect::from_min_size(pos2(x, new_track_top), vec2(timeline_width, ROW))
-                .intersect(drop_zone);
-            if new_track.is_positive() {
-                let drop_card = new_track.shrink(6.0);
-                painter.rect_filled(drop_card, 4, palette.recessed.gamma_multiply(0.55));
-                painter.rect_stroke(
-                    drop_card,
-                    4,
-                    Stroke::new(1.0_f32, palette.hairline),
-                    StrokeKind::Inside,
-                );
-                painter.text(
-                    drop_card.center(),
-                    Align2::CENTER_CENTER,
-                    "+ Drop audio to create a track",
-                    FontId::proportional(13.0),
-                    palette.muted,
-                );
+            // New-track drop target below the last track and its "+ Track" button in the header.
+            let clip_new_track = studio
+                .drag
+                .as_ref()
+                .zip(pointer)
+                .is_some_and(|(_, p)| new_track_area.contains(p));
+            let file_new_track = drop_hover.is_some_and(|p| new_track_area.contains(p));
+            let new_hover = clip_new_track || file_new_track;
+            let new_amount = animate(
+                ui.ctx(),
+                ui.id().with("new_track_drop"),
+                new_hover,
+                prefs_anim,
+            );
+            let card = new_track_lane.shrink2(vec2(4.0, 4.0));
+            painter.rect_filled(
+                card,
+                CornerRadius::same(4),
+                palette
+                    .recessed
+                    .lerp_to_gamma(palette.accent, 0.18 * new_amount),
+            );
+            painter.rect_stroke(
+                card,
+                CornerRadius::same(4),
+                Stroke::new(
+                    if new_amount > 0.4 { 1.5_f32 } else { 1.0_f32 },
+                    palette.hairline.lerp_to_gamma(palette.accent, new_amount),
+                ),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                card.center(),
+                Align2::CENTER_CENTER,
+                if new_hover {
+                    "Release to create a new track"
+                } else {
+                    "Drop audio or drag a clip here for a new track"
+                },
+                FontId::proportional(11.5),
+                palette.muted.lerp_to_gamma(palette.text, new_amount),
+            );
+
+            let plus_rect = Rect::from_min_size(
+                pos2(full.left() + 10.0, new_track_top + 8.0),
+                vec2(HEADER - 20.0, ADD_BTN_H),
+            );
+            let plus_response = ui
+                .interact(
+                    plus_rect,
+                    ui.id().with("add_track_below"),
+                    Sense::click(),
+                )
+                .on_hover_text("Add a new audio track");
+            let hover_amount = animate(
+                ui.ctx(),
+                ui.id().with("add_track_hover"),
+                plus_response.hovered(),
+                prefs_anim,
+            );
+            painter.rect_filled(
+                plus_rect,
+                CornerRadius::same(4),
+                palette
+                    .button
+                    .lerp_to_gamma(palette.elevated, hover_amount),
+            );
+            painter.text(
+                pos2(plus_rect.left() + 10.0, plus_rect.center().y),
+                Align2::LEFT_CENTER,
+                "+ Track",
+                FontId::proportional(12.0),
+                palette.text,
+            );
+            if plus_response.clicked() && !pending {
+                *command = Some(Action::AddTrack);
             }
-            if let Some(position) = file_drop.as_ref().and_then(|drop| drop.position)
-                && drop_zone.contains(position)
-                && ui
-                    .ctx()
-                    .layer_id_at(position)
-                    .is_none_or(|layer| layer == ui.layer_id())
-            {
-                let row = ((position.y - ruler.bottom()) / ROW) as usize;
-                let frame = frame_for_x(position.x);
-                if !pending && frame < MAX_FRAMES {
-                    let top = if row < count {
-                        import_target = Some(ImportTarget::Track { row, frame });
-                        ruler.bottom() + row as f32 * ROW
-                    } else {
-                        import_target = Some(ImportTarget::NewTracks { frame });
-                        new_track_top
-                    };
-                    let bounds = Rect::from_min_size(pos2(x, top), vec2(timeline_width, ROW))
-                        .intersect(drop_zone);
-                    let accent = palette.accent;
-                    painter.rect_filled(bounds, 4, accent.gamma_multiply(0.14));
-                    painter.rect_stroke(
-                        bounds,
-                        4,
-                        Stroke::new(1.0_f32, accent.gamma_multiply(0.65)),
-                        StrokeKind::Inside,
-                    );
-                    let guide_x = x_for_frame(frame);
-                    painter.line_segment(
-                        [pos2(guide_x, drop_zone.top()), pos2(guide_x, bounds.bottom())],
-                        Stroke::new(2.0_f32, accent),
-                    );
-                    painter.text(
-                        position + vec2(10.0, -9.0),
-                        Align2::LEFT_BOTTOM,
-                        format!(
-                            "{} · {}",
-                            if row < count {
-                                "Insert audio"
-                            } else {
-                                "New track"
-                            },
-                            time(frame)
-                        ),
-                        FontId::monospace(12.5),
-                        palette.text,
-                    );
-                }
-            }
+
             if let Some(drag) = clip_press {
                 if studio.selected != Some(drag.anchor)
                     && !studio.group.contains(&drag.anchor)
@@ -661,109 +860,265 @@ pub fn arrangement(
                     studio.pick_clips(row, Some(drag.anchor), false);
                 }
                 studio.range = None;
+                studio.drag_free = alt;
                 studio.drag = Some(drag);
             }
+            let free = alt || studio.drag_free;
+
+            // Fade handle dragging updates the clip's fade in/out directly.
+            if let Some((id, side)) = studio.fade_drag
+                && let Some(p) = pointer
+                && primary_down
+                && let Some(clip) = studio.clip(id)
+            {
+                let frame = frame_for_x(p.x);
+                let length = match side {
+                    FadeSide::In => frame.saturating_sub(clip.start),
+                    FadeSide::Out => clip.end().saturating_sub(frame),
+                }
+                .min(clip.length);
+                studio.set_fade(id, side, length);
+            }
+
             let destination = studio
                 .drag
                 .as_ref()
                 .zip(pointer)
-                .filter(|(_, p)| lanes.contains(*p))
                 .and_then(|(drag, p)| {
                     let (anchor_row, _) = studio.clip_location(drag.anchor)?;
-                    let target = ((p.y - lanes.top()) / ROW) as usize;
-                    let movement = studio.plan_clip_move(
-                        drag.anchor,
-                        target.min(count.saturating_sub(1)) as isize - anchor_row as isize,
-                        frame_for_x(p.x) as isize - drag.press_frame as isize,
-                        (studio.preferences.snap && !free).then_some((8.0 / scale) as usize),
-                    );
-                    Some((drag.anchor, movement))
+                    let frames = frame_for_x(p.x) as isize - drag.press_frame as isize;
+                    let magnet = (studio.preferences.snap
+                        && !free
+                        && (studio.preferences.snap_to_beat
+                            || studio.preferences.snap_to_clip_edges))
+                    .then_some(((8.0 / axis.scale) as usize).max(1));
+                    if new_track_area.contains(p) {
+                        Some((
+                            drag.anchor,
+                            studio.plan_clip_move_new_track(drag.anchor, frames, magnet),
+                        ))
+                    } else if lanes.contains(p) {
+                        let target = ((p.y - lanes.top()) / ROW) as usize;
+                        let movement = studio.plan_clip_move(
+                            drag.anchor,
+                            target.min(count.saturating_sub(1)) as isize - anchor_row as isize,
+                            frames,
+                            magnet,
+                            free,
+                        );
+                        Some((drag.anchor, movement))
+                    } else {
+                        None
+                    }
                 });
+
             if let Some((anchor, movement)) = destination {
                 let ids = studio.moving_clips();
+                let ghost_clip = Rect::from_min_max(
+                    pos2(x, rows_top),
+                    pos2(full.right(), new_track_top + ROW),
+                )
+                .intersect(ui.clip_rect());
+                let ghost_painter = painter.with_clip_rect(ghost_clip);
                 for id in ids {
                     if let Some((old_row, _)) = studio.clip_location(id)
                         && let Some(clip) = studio.clip(id)
                     {
                         let start = (clip.start as isize + movement.frames) as usize;
-                        let row = (old_row as isize + movement.rows) as usize;
-                        let top = lanes.top() + row as f32 * ROW;
+                        let row = if movement.new_track {
+                            count
+                        } else {
+                            (old_row as isize + movement.rows) as usize
+                        };
+                        let top = rows_top + row as f32 * ROW;
                         let left = x_for_frame(start);
                         let bounds = Rect::from_min_size(
-                            pos2(left, top + 6.0),
-                            vec2((clip.length as f32 * scale).max(4.0), ROW - 12.0),
+                            pos2(left, top + 4.0),
+                            vec2(
+                                (clip.length as f32 * scale).max(4.0),
+                                ROW - 8.0,
+                            ),
                         );
-                        let track = &studio.session.tracks[row];
+                        let source_track = &studio.session.tracks[old_row];
+                        // Floating shadow and lifted preview.
+                        ghost_painter.rect_filled(
+                            bounds.translate(vec2(3.0, 4.0)),
+                            CornerRadius::same(4),
+                            Color32::from_black_alpha(if palette.dark { 60 } else { 28 }),
+                        );
                         paint_clip(
-                            &painter,
-                            bounds.intersect(lanes),
+                            &ghost_painter,
+                            bounds,
                             axis,
                             &studio.audio,
                             &palette,
                             ClipAppearance {
-                                track,
+                                track: source_track,
                                 clip,
                                 start,
                                 selected: true,
-                                audible: track.is_audible(solo_active),
+                                selection: 1.0,
+                                audible: source_track.is_audible(solo_active),
                                 moving: true,
+                                fade_in: clip.fade_in.min(clip.length),
+                                fade_out: clip.fade_out.min(clip.length),
                             },
                         );
                     }
                 }
                 if let Some(guide) = movement.guide {
-                    let x = x_for_frame(guide);
-                    painter.line_segment(
-                        [pos2(x, ruler.top()), pos2(x, lanes.bottom())],
-                        Stroke::new(1.5_f32, palette.accent),
+                    let guide_amount = animate(
+                        ui.ctx(),
+                        ui.id().with("snap_guide"),
+                        true,
+                        prefs_anim,
+                    );
+                    let guide_x = x_for_frame(guide);
+                    ghost_painter.line_segment(
+                        [pos2(guide_x, rows_top), pos2(guide_x, new_track_top + ROW)],
+                        Stroke::new(1.5_f32, palette.accent.gamma_multiply(guide_amount)),
                     );
                 }
                 if let Some(p) = pointer
                     && let Some(clip) = studio.clip(anchor)
                 {
                     let start = (clip.start as isize + movement.frames) as usize;
-                    painter.text(
-                        p + vec2(10.0, -13.0),
-                        Align2::LEFT_BOTTOM,
-                        time(start),
-                        FontId::monospace(12.5),
+                    let label = time(start);
+                    let text_width = label.len() as f32 * 7.4 + 14.0;
+                    let pill = Rect::from_min_size(
+                        pos2(p.x + 12.0, p.y - 26.0),
+                        vec2(text_width, 18.0),
+                    );
+                    let pill_painter = painter.with_clip_rect(full);
+                    pill_painter.rect_filled(pill, CornerRadius::same(4), palette.panel);
+                    pill_painter.rect_stroke(
+                        pill,
+                        CornerRadius::same(4),
+                        Stroke::new(1.0_f32, palette.accent),
+                        StrokeKind::Inside,
+                    );
+                    pill_painter.text(
+                        pill.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::monospace(11.0),
                         palette.text,
                     );
                 }
             }
+
+            // File drop preview and target highlight.
+            if let Some(position) = drop_hover
+                && ui
+                    .ctx()
+                    .layer_id_at(position)
+                    .is_none_or(|layer| layer == ui.layer_id())
+            {
+                let frame = frame_for_x(position.x);
+                if !pending && frame < MAX_FRAMES {
+                    let target_bounds = if position.y < rows_top || position.y >= rows_bottom {
+                        import_target = Some(ImportTarget::NewTracks { frame });
+                        Some(new_track_lane)
+                    } else {
+                        let row = ((position.y - rows_top) / ROW) as usize;
+                        if row < count {
+                            import_target = Some(ImportTarget::Track { row, frame });
+                            Some(Rect::from_min_size(
+                                pos2(x, rows_top + row as f32 * ROW),
+                                vec2(timeline_width, ROW),
+                            ))
+                        } else {
+                            import_target = Some(ImportTarget::NewTracks { frame });
+                            Some(new_track_lane)
+                        }
+                    };
+                    if let Some(bounds) = target_bounds {
+                        let bounds = bounds.intersect(ui.clip_rect());
+                        let accent = palette.accent;
+                        let target_amount = animate(
+                            ui.ctx(),
+                            ui.id().with("file_drop_target"),
+                            true,
+                            prefs_anim,
+                        );
+                        painter.rect_filled(
+                            bounds,
+                            CornerRadius::same(4),
+                            accent.gamma_multiply(0.14 * target_amount),
+                        );
+                        painter.rect_stroke(
+                            bounds,
+                            CornerRadius::same(4),
+                            Stroke::new(
+                                1.0_f32,
+                                accent.gamma_multiply(0.65 * target_amount),
+                            ),
+                            StrokeKind::Inside,
+                        );
+                        let guide_x = x_for_frame(frame);
+                        painter.line_segment(
+                            [
+                                pos2(guide_x, rows_top.max(tracks_view.top())),
+                                pos2(guide_x, bounds.bottom()),
+                            ],
+                            Stroke::new(2.0_f32, accent),
+                        );
+                        let label = format!("Insert at {}", time(frame));
+                        let pill = Rect::from_min_size(
+                            position + vec2(12.0, -24.0),
+                            vec2(label.len() as f32 * 7.2 + 14.0, 18.0),
+                        );
+                        painter.rect_filled(pill, CornerRadius::same(4), palette.panel);
+                        painter.rect_stroke(
+                            pill,
+                            CornerRadius::same(4),
+                            Stroke::new(1.0_f32, accent),
+                            StrokeKind::Inside,
+                        );
+                        painter.text(
+                            pill.center(),
+                            Align2::CENTER_CENTER,
+                            label,
+                            FontId::monospace(11.0),
+                            palette.text,
+                        );
+                    }
+                }
+            }
+
+            // Time range overlay.
             if let Some((a, b)) = drag_range.or(studio.range) {
                 let from = a.min(b);
                 let to = a.max(b);
                 let left = x_for_frame(from);
                 let right = x_for_frame(to);
                 let shade = palette.accent.gamma_multiply(0.20);
-                let top = lanes.top()
+                let top = rows_top
                     + range_row.unwrap_or_else(|| studio.active_track_index()) as f32 * ROW;
-
-                // Transit-style selection bracket pill along top of ruler
                 let bracket = Rect::from_min_max(
                     pos2(left, ruler.top() + 2.0),
                     pos2(right, ruler.top() + 14.0),
                 )
                 .intersect(ruler);
                 if bracket.is_positive() {
-                    painter.rect_filled(bracket, 3, palette.accent);
+                    root_painter.rect_filled(bracket, CornerRadius::same(3), palette.accent);
                     if bracket.width() >= 68.0 {
-                        painter.with_clip_rect(bracket.shrink2(vec2(4.0, 0.0))).text(
-                            bracket.center(),
-                            Align2::CENTER_CENTER,
-                            time(to - from),
-                            FontId::monospace(9.5),
-                            palette.on_accent(),
-                        );
+                        root_painter
+                            .with_clip_rect(bracket.shrink2(vec2(4.0, 0.0)))
+                            .text(
+                                bracket.center(),
+                                Align2::CENTER_CENTER,
+                                time(to - from),
+                                FontId::monospace(9.5),
+                                palette.on_accent(),
+                            );
                     }
                 }
-
                 let lane_selection = Rect::from_min_max(
                     pos2(left, top),
-                    pos2(right, (top + ROW).min(lanes.bottom())),
+                    pos2(right, (top + ROW).min(rows_bottom)),
                 )
-                .intersect(grid);
+                .intersect(lanes);
                 if lane_selection.is_positive() {
                     painter.rect_filled(lane_selection, 0, shade);
                     painter.rect_stroke(
@@ -774,74 +1129,151 @@ pub fn arrangement(
                     );
                 }
             }
-            if (grid.left()..=grid.right()).contains(&cursor_x) {
-                let cursor = palette.playhead;
+
+            // Playhead line across the scrolling rows.
+            let cursor_x = x_for_frame(studio.cursor);
+            if (x..=full.right()).contains(&cursor_x) {
+                let bottom = (rows_bottom.max(new_track_top + ROW)).min(rect.bottom());
                 painter.line_segment(
-                    [pos2(cursor_x, ruler.top() + 8.0), pos2(cursor_x, grid.bottom())],
-                    Stroke::new(1.5_f32, cursor),
+                    [pos2(cursor_x, rows_top), pos2(cursor_x, bottom)],
+                    Stroke::new(1.5_f32, palette.playhead),
                 );
-                // Crisp Transit-style downward pentagon playhead cap
-                painter.add(egui::Shape::convex_polygon(
-                    vec![
-                        pos2(cursor_x - 5.0, ruler.top() + 1.0),
-                        pos2(cursor_x + 5.0, ruler.top() + 1.0),
-                        pos2(cursor_x + 5.0, ruler.top() + 6.0),
-                        pos2(cursor_x, ruler.top() + 11.0),
-                        pos2(cursor_x - 5.0, ruler.top() + 6.0),
-                    ],
-                    cursor,
-                    Stroke::NONE,
-                ));
             }
-            if let Some((row, clip, at)) = selected {
-                if clip.is_none() && at.is_none() {
-                    if !extend {
-                        studio.pick_clips(row, None, false);
+
+            // Track reorder insertion point and drop.
+            if let Some(dragged) = studio.track_drag {
+                if let Some(from) = studio.session.track_index(dragged) {
+                    if let Some(p) = pointer {
+                        let insertion = (((p.y - rows_top) / ROW).round() as isize)
+                            .clamp(0, count as isize)
+                            as usize;
+                        let line_y = rows_top + insertion as f32 * ROW;
+                        let line = Rect::from_min_max(
+                            pos2(full.left(), line_y - 1.5),
+                            pos2(full.right(), line_y + 1.5),
+                        );
+                        painter.rect_filled(line, 0, palette.accent);
+                        painter.rect_filled(
+                            Rect::from_center_size(line.center(), vec2(8.0, 8.0)),
+                            CornerRadius::same(4),
+                            palette.accent,
+                        );
+                        if released || !primary_down {
+                            let to = if insertion > from {
+                                insertion.saturating_sub(1)
+                            } else {
+                                insertion
+                            };
+                            if to != from && to < count {
+                                studio.reorder_track(from, to);
+                            }
+                            studio.track_drag = None;
+                        }
+                    } else if released || !primary_down {
+                        studio.track_drag = None;
                     }
-                    studio.pick_clips(row, None, true);
                 } else {
-                    studio.pick_clips(row, clip, extend);
-                }
-                if let Some(at) = at {
-                    studio.seek(at);
+                    studio.track_drag = None;
                 }
             }
-            if let Some(at) = seek {
-                studio.range = None;
-                studio.seek(at);
-            }
-            if let Some(row) = range_row {
-                studio.track = studio.session.tracks.get(row).map(|t| t.id);
-                studio.selected = None;
-                studio.group.clear();
-            }
-            if finish_range {
-                studio.range_start = None;
-                if let Some((from, to)) = drag_range {
-                    studio.select_range(from, to);
-                }
-            }
+
             if released {
+                let fade_released = studio.fade_drag.take().is_some();
                 studio.drag = None;
+                studio.track_drag = None;
+                studio.drag_free = false;
                 if let Some((anchor, movement)) = destination {
                     studio.apply_clip_move(anchor, movement);
                 }
-            } else if !ui.input(|i| i.pointer.primary_down()) {
+                if fade_released {
+                    studio.update_mix();
+                    studio.dirty = true;
+                }
+            } else if !primary_down {
                 studio.drag = None;
+                studio.drag_free = false;
+                studio.track_drag = None;
+                if studio.fade_drag.take().is_some() {
+                    studio.update_mix();
+                    studio.dirty = true;
+                }
             }
+
             if let Some((row, track_edit)) = edit {
                 studio.edit_track(row, track_edit);
             }
             if let Some(row) = remove_track {
                 studio.remove_track_at(row);
             }
+            let _ = drag_range_lane;
         });
 
-    if let Some(drop) = file_drop
+    if let Some((row, clip, at)) = selected {
+        if clip.is_none() && at.is_none() {
+            if !extend {
+                studio.pick_clips(row, None, false);
+            }
+            studio.pick_clips(row, None, true);
+        } else {
+            studio.pick_clips(row, clip, extend);
+        }
+        if let Some(at) = at {
+            studio.seek(at);
+        }
+    }
+    if let Some(at) = seek {
+        studio.range = None;
+        studio.seek(at);
+    }
+    if let Some(row) = range_row {
+        studio.track = studio.session.tracks.get(row).map(|t| t.id);
+        studio.selected = None;
+        studio.group.clear();
+    }
+    if finish_range {
+        studio.range_start = None;
+        if let Some((from, to)) = drag_range {
+            studio.select_range(from, to);
+        }
+    }
+
+    // Cancellation feedback over the far-left track-list area.
+    if drop_cancelled_now {
+        let overlay = cancel_zone;
+        root_painter.rect_filled(
+            overlay,
+            0,
+            Color32::from_rgba_unmultiplied(
+                palette.mute.r(),
+                palette.mute.g(),
+                palette.mute.b(),
+                if palette.dark { 34 } else { 22 },
+            ),
+        );
+        root_painter.rect_stroke(
+            overlay,
+            CornerRadius::same(0),
+            Stroke::new(1.0_f32, palette.mute),
+            StrokeKind::Inside,
+        );
+        root_painter.text(
+            overlay.center(),
+            Align2::CENTER_CENTER,
+            "Release to cancel import",
+            FontId::proportional(11.5),
+            palette.text,
+        );
+    }
+
+    if let Some(drop) = file_drop.as_ref()
         && !drop.paths.is_empty()
     {
-        if let Some(target) = import_target {
-            studio.import(drop.paths, target);
+        if !drop_enabled {
+            studio.set_status("Drag and drop is disabled in Settings");
+        } else if studio.drop_cancelled {
+            studio.set_status("Import cancelled");
+        } else if let Some(target) = import_target {
+            studio.import(drop.paths.clone(), target);
         } else {
             studio.set_status(if studio.pending.is_some() {
                 "Finish the current task before dropping audio"
@@ -862,6 +1294,9 @@ mod tests {
     use waverust_core::{Audio, Clip, Library, Preferences, Session, Track, ZoomAnchor};
     use waverust_storage as storage;
 
+    const ROW0_Y: f32 = RULER + ROW / 2.0;
+    const ROW1_Y: f32 = RULER + ROW + ROW / 2.0;
+
     #[test]
     fn drag_moves_clip_between_lanes_and_snaps_start() {
         let ctx = Context::default();
@@ -877,7 +1312,7 @@ mod tests {
             .session
             .insert_clip(t0, Clip::new(audio, 0, 0, length))
             .unwrap();
-        drag(&ctx, &mut studio, pos2(300.0, 140.0), pos2(396.0, 240.0));
+        drag(&ctx, &mut studio, pos2(280.0, ROW0_Y), pos2(376.0, ROW1_Y));
         assert!(studio.session.tracks[0].clips.is_empty());
         assert_eq!(
             studio.session.tracks[1].clips[0].start,
@@ -892,7 +1327,7 @@ mod tests {
         studio.session.add_track("One".into());
         let t1 = studio.session.add_track("Two".into());
         studio.range_tool = true;
-        drag(&ctx, &mut studio, pos2(300.0, 240.0), pos2(396.0, 240.0));
+        drag(&ctx, &mut studio, pos2(280.0, ROW1_Y), pos2(376.0, ROW1_Y));
         assert_eq!(studio.track, Some(t1));
         assert_eq!(studio.active_track_index(), 1);
         let (from, to) = studio.range.unwrap();
@@ -900,30 +1335,166 @@ mod tests {
     }
 
     fn drag(ctx: &Context, studio: &mut Studio, start: egui::Pos2, end: egui::Pos2) {
-        let mut frame = |events| {
+        drag_with_modifiers(ctx, studio, start, end, egui::Modifiers::NONE);
+    }
+
+    fn drag_with_modifiers(
+        ctx: &Context,
+        studio: &mut Studio,
+        start: egui::Pos2,
+        end: egui::Pos2,
+        modifiers: egui::Modifiers,
+    ) {
+        let mut render = |events, modifiers| {
             let _ = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                    modifiers,
                     events,
                     ..egui::RawInput::default()
                 },
                 |ctx| {
                     egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
                         .show(ctx, |ui| arrangement(studio, ui, &mut None, None));
                 },
             );
         };
-        let button = |pos, pressed| egui::Event::PointerButton {
+        let button = |pos, pressed, modifiers| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
             pressed,
-            modifiers: egui::Modifiers::NONE,
+            modifiers,
         };
-        frame(Vec::new());
-        frame(vec![egui::Event::PointerMoved(start)]);
-        frame(vec![button(start, true)]);
-        frame(vec![egui::Event::PointerMoved(end)]);
-        frame(vec![button(end, false)]);
+        render(Vec::new(), egui::Modifiers::NONE);
+        render(
+            vec![egui::Event::PointerMoved(start)],
+            egui::Modifiers::NONE,
+        );
+        render(
+            vec![button(start, true, egui::Modifiers::NONE)],
+            egui::Modifiers::NONE,
+        );
+        render(vec![egui::Event::PointerMoved(end)], modifiers);
+        // Releasing the modifier before the button must not undo free placement.
+        render(
+            vec![button(end, false, egui::Modifiers::NONE)],
+            egui::Modifiers::NONE,
+        );
+        render(Vec::new(), egui::Modifiers::NONE);
+    }
+
+    fn setup_clip_studio(clips: &[(usize, usize)]) -> (Studio, Vec<ClipId>) {
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let path = PathBuf::from("clip.wav");
+        let length = SAMPLE_RATE as usize * 2;
+        studio
+            .audio
+            .insert(path.clone(), Arc::new(Audio::new(vec![[0.25; 2]; length])));
+        let track = studio.session.add_track("Track".into());
+        let ids = clips
+            .iter()
+            .map(|&(start, len)| {
+                studio
+                    .session
+                    .insert_clip(track, Clip::new(path.clone(), start, 0, len))
+                    .unwrap()
+            })
+            .collect();
+        studio.session.ensure_ids();
+        (studio, ids)
+    }
+
+    #[test]
+    fn option_drag_bypasses_snapping_and_overlap_avoidance() {
+        let ctx = Context::default();
+        let (mut studio, _) = setup_clip_studio(&[(0, 96_000)]);
+        let start = pos2(HEADER + 50.0, ROW0_Y);
+        let end = pos2(HEADER + 152.0, ROW0_Y);
+        drag_with_modifiers(&ctx, &mut studio, start, end, egui::Modifiers::ALT);
+        assert_eq!(studio.session.tracks[0].clips[0].start, 51_000);
+
+        studio.session.tracks[0].clips.clear();
+        studio.session.insert_clip(
+            studio.session.tracks[0].id,
+            Clip::new(PathBuf::from("clip.wav"), 0, 0, 15_000),
+        );
+        studio.session.insert_clip(
+            studio.session.tracks[0].id,
+            Clip::new(PathBuf::from("clip.wav"), 20_000, 0, 10_000),
+        );
+        studio.preferences.snap = false;
+        studio.preferences.auto_overlap = false;
+        // 15 px at 96 px/s is 7 500 frames: a normal drag pushes the clip to 15 000.
+        let start = pos2(HEADER + 50.0, ROW0_Y);
+        let end = pos2(HEADER + 35.0, ROW0_Y);
+        drag(&ctx, &mut studio, start, end);
+        assert!(
+            studio.session.tracks[0]
+                .clips
+                .iter()
+                .any(|clip| clip.start == 15_000)
+        );
+        // Drag again with Option/Alt to keep an intentional overlap.
+        let (mut free_studio, _) = setup_clip_studio(&[(0, 15_000)]);
+        free_studio.session.insert_clip(
+            free_studio.session.tracks[0].id,
+            Clip::new(PathBuf::from("clip.wav"), 20_000, 0, 10_000),
+        );
+        free_studio.preferences.snap = false;
+        free_studio.preferences.auto_overlap = false;
+        drag_with_modifiers(&ctx, &mut free_studio, start, end, egui::Modifiers::ALT);
+        let clips = &free_studio.session.tracks[0].clips;
+        assert!(clips.iter().any(|clip| clip.start == 12_500));
+        assert!(
+            clips
+                .iter()
+                .any(|clip| clip.end() > 12_500 && clip.start == 0)
+        );
+    }
+
+    #[test]
+    fn dragging_a_clip_onto_the_new_track_target_creates_a_track() {
+        let ctx = Context::default();
+        let (mut studio, _) = setup_clip_studio(&[(0, 48_000)]);
+        studio.preferences.snap = false;
+        let start = pos2(HEADER + 20.0, ROW0_Y);
+        let end = pos2(HEADER + 20.0, RULER + ROW + ROW / 2.0);
+        drag(&ctx, &mut studio, start, end);
+        assert_eq!(studio.session.tracks.len(), 2);
+        assert!(studio.session.tracks[0].clips.is_empty());
+        assert_eq!(studio.session.tracks[1].clips.len(), 1);
+        assert_eq!(studio.session.tracks[1].clips[0].start, 0);
+    }
+
+    #[test]
+    fn dragging_a_clip_fade_handle_sets_the_fade_length() {
+        let ctx = Context::default();
+        let (mut studio, _) = setup_clip_studio(&[(0, 96_000)]);
+        let start = pos2(HEADER + 6.0, ROW0_Y);
+        let end = pos2(HEADER + 100.0, ROW0_Y);
+        drag(&ctx, &mut studio, start, end);
+        assert_eq!(studio.session.tracks[0].clips[0].fade_in, 50_000);
+    }
+
+    #[test]
+    fn dragging_track_headers_reorders_and_renumbers_tracks() {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let t0 = studio.session.add_track("One".into());
+        let t1 = studio.session.add_track("Two".into());
+        let t2 = studio.session.add_track("Three".into());
+        let start = pos2(100.0, RULER + 30.0);
+        let end = pos2(100.0, RULER + 2.0 * ROW + 60.0);
+        drag(&ctx, &mut studio, start, end);
+        assert_eq!(studio.session.tracks.len(), 3);
+        assert_eq!(studio.session.tracks[0].id, t1);
+        assert_eq!(studio.session.tracks[1].id, t2);
+        assert_eq!(studio.session.tracks[2].id, t0);
+        let dialogs = NoopDialogs;
+        studio.run(Action::Undo, &dialogs);
+        assert_eq!(studio.session.tracks[0].id, t0);
+        assert_eq!(studio.session.tracks[2].id, t2);
     }
 
     #[test]
@@ -949,6 +1520,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
                         .show(ctx, |ui| arrangement(studio, ui, &mut None, None));
                 },
             );
@@ -958,7 +1530,7 @@ mod tests {
         assert_eq!(studio.zoom, 96.0);
         assert_eq!(studio.view_start, 0);
         studio.preferences.zoom_anchor = ZoomAnchor::Pointer;
-        let anchor = f64::from(pointer.x - 8.0 - HEADER) * f64::from(SAMPLE_RATE);
+        let anchor = f64::from(pointer.x - HEADER) * f64::from(SAMPLE_RATE);
         let before = anchor / f64::from(studio.zoom);
         send(egui::Modifiers::COMMAND, 6.0, &mut studio);
         assert!(studio.zoom > 96.0);
@@ -1010,9 +1582,11 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        arrangement(studio, ui, &mut None, drop.take());
-                    });
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            arrangement(studio, ui, &mut None, drop.take());
+                        });
                 },
             );
         };
@@ -1027,10 +1601,11 @@ mod tests {
         };
 
         render(&mut studio, None);
+        // x = HEADER + 100 px => 50 000 frames at 96 px/s.
         render(
             &mut studio,
             Some(FileDrop {
-                position: Some(pos2(310.0, 140.0)),
+                position: Some(pos2(HEADER + 100.0, ROW0_Y)),
                 paths: vec![path.clone(), path.clone()],
             }),
         );
@@ -1042,13 +1617,101 @@ mod tests {
         render(
             &mut studio,
             Some(FileDrop {
-                position: Some(pos2(410.0, 400.0)),
-                paths: vec![path],
+                position: Some(pos2(HEADER + 200.0, RULER + ROW + 10.0)),
+                paths: vec![path.clone()],
             }),
         );
         wait_for_import(&mut studio);
         assert_eq!(studio.session.tracks.len(), 2);
         assert_eq!(studio.session.tracks[1].clips[0].start, 100_000);
+
+        // Dropping exactly on the timeline start (the lane boundary) creates a new track at 0.
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(HEADER, RULER + 2.0 * ROW + 10.0)),
+                paths: vec![path],
+            }),
+        );
+        wait_for_import(&mut studio);
+        assert_eq!(studio.session.tracks.len(), 3);
+        assert_eq!(studio.session.tracks[2].clips[0].start, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn disabled_drag_drop_blocks_clip_and_file_drags() {
+        let ctx = Context::default();
+        let (mut studio, _) = setup_clip_studio(&[(0, 96_000)]);
+        studio.preferences.drag_drop = false;
+        drag(
+            &ctx,
+            &mut studio,
+            pos2(HEADER + 50.0, ROW0_Y),
+            pos2(HEADER + 200.0, ROW0_Y),
+        );
+        assert_eq!(studio.session.tracks[0].clips[0].start, 0);
+        let mut drop = Some(FileDrop {
+            position: Some(pos2(HEADER + 100.0, ROW0_Y)),
+            paths: vec![PathBuf::from("blocked.wav")],
+        });
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                ..egui::RawInput::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ctx, |ui| {
+                        arrangement(&mut studio, ui, &mut None, drop.take());
+                    });
+            },
+        );
+        assert!(studio.pending.is_none());
+        assert_eq!(studio.status, "Drag and drop is disabled in Settings");
+    }
+
+    #[test]
+    fn file_drop_is_cancelled_by_the_track_list_area() -> Result<()> {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let path = PathBuf::from("cancel.wav");
+        let render = |studio: &mut Studio, drop: Option<FileDrop>| {
+            let mut drop = drop;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            arrangement(studio, ui, &mut None, drop.take());
+                        });
+                },
+            );
+        };
+        // Hover enters the far-left track-list area: cancels the pending drop.
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(40.0, 200.0)),
+                paths: Vec::new(),
+            }),
+        );
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(HEADER + 100.0, ROW0_Y)),
+                paths: vec![path],
+            }),
+        );
+        assert!(studio.pending.is_none());
+        assert!(studio.session.tracks.is_empty());
+        assert_eq!(studio.status, "Import cancelled");
+        render(&mut studio, None);
         Ok(())
     }
 
@@ -1056,11 +1719,11 @@ mod tests {
     fn sample_view_keeps_adjacent_samples_distinct_near_the_end_of_a_long_project() {
         let start = MAX_FRAMES - 20;
         let axis = TimelineAxis {
-            left: 210.0,
+            left: 236.0,
             start,
             scale: 12.0,
         };
-        let bounds = Rect::from_min_max(pos2(234.0, 0.0), pos2(258.0, 80.0));
+        let bounds = Rect::from_min_max(pos2(260.0, 0.0), pos2(284.0, 80.0));
         assert_eq!(
             axis.visible_samples(bounds, start, 20),
             start + 1..start + 5
@@ -1069,7 +1732,7 @@ mod tests {
             axis.x((start + 3) as f64) - axis.x((start + 2) as f64),
             12.0
         );
-        assert_eq!(axis.frame(246.0) as usize, start + 3);
+        assert_eq!(axis.frame(272.0) as usize, start + 3);
     }
 
     #[test]
@@ -1093,7 +1756,8 @@ mod tests {
         studio.pending = Some(receiver);
         studio.poll();
         assert!(studio.status.starts_with("Tempo unclear"));
-        let click = pos2(310.0, 140.0);
+        // 100 px at 96 px/s is 50 000 frames.
+        let click = pos2(HEADER + 100.0, ROW0_Y);
         for pressed in [None, Some(true), Some(false)] {
             let mut events = vec![egui::Event::PointerMoved(click)];
             if let Some(pressed) = pressed {
@@ -1112,6 +1776,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
                         .show(ctx, |ui| arrangement(&mut studio, ui, &mut None, None));
                 },
             );

@@ -5,7 +5,7 @@ use crate::{
 };
 use std::sync::mpsc;
 use waverust_audio::{AudioEngine, Mix};
-use waverust_core::{Clip, Lane, Library, MAX_FRAMES, STEPS_PER_BAR, Session, Track, display_name};
+use waverust_core::{Clip, Library, MAX_FRAMES, Session, Track, display_name};
 
 impl Studio {
     pub fn update_mix(&mut self) {
@@ -27,13 +27,6 @@ impl Studio {
     }
 
     pub fn poll(&mut self) {
-        if self.beat_playing {
-            self.beat_position = self
-                .output
-                .as_deref()
-                .and_then(AudioEngine::position)
-                .unwrap_or(0);
-        }
         if self.playing {
             if let Some(position) = self.output.as_deref().and_then(AudioEngine::position) {
                 self.cursor = (self.playback_start + position).min(self.session.end());
@@ -135,17 +128,6 @@ impl Studio {
                 }
                 self.set_tempo(guess);
             }
-            Ok(Job::BeatSample(path, file)) => {
-                self.store_undo();
-                self.audio.insert(path.clone(), file);
-                self.session.pattern.lanes.push(Lane {
-                    sample: path,
-                    gain: 0.8,
-                    mute: false,
-                    steps: 0,
-                });
-                self.set_status("Sample added to pattern");
-            }
             Ok(Job::Exported(path)) => {
                 self.set_status(format!("Exported {}", display_name(&path)));
                 self.events.push(AppEvent::Exported(path));
@@ -178,7 +160,8 @@ impl Studio {
             self.cursor = 0;
         }
         let start = self.cursor;
-        let mix = Mix::new(&self.session, &self.audio);
+        let mix =
+            Mix::new_with_crossfade(&self.session, &self.audio, self.preferences.auto_crossfade);
         if let Some(output) = self.output() {
             output.play(mix, start, false);
             self.playback_start = start;
@@ -188,8 +171,6 @@ impl Studio {
 
     pub fn pause(&mut self) {
         self.playing = false;
-        self.beat_playing = false;
-        self.beat_position = 0;
         if let Some(output) = &mut self.output {
             output.stop();
         }
@@ -203,43 +184,5 @@ impl Studio {
     pub fn select_range(&mut self, a: usize, b: usize) {
         self.range = (a != b).then_some((a.min(b), a.max(b)));
         self.seek(a.min(b));
-    }
-
-    pub fn refresh_beat(&mut self) {
-        if self.beat_playing
-            && let Some(output) = &self.output
-        {
-            output.update_loop(Mix::audition(
-                &self.session.pattern,
-                &self.audio,
-                self.session.bpm,
-            ));
-        }
-    }
-
-    pub fn restart_beat(&mut self) {
-        if self.beat_playing {
-            self.start_beat();
-        }
-    }
-
-    pub fn start_beat(&mut self) {
-        let mask = u64::MAX >> (64 - self.session.pattern.bars * STEPS_PER_BAR);
-        if self
-            .session
-            .pattern
-            .lanes
-            .iter()
-            .all(|lane| lane.steps & mask == 0 || lane.mute)
-        {
-            self.pause();
-            self.set_status("Enable a step to play the pattern");
-            return;
-        }
-        let mix = Mix::audition(&self.session.pattern, &self.audio, self.session.bpm);
-        if let Some(output) = self.output() {
-            output.play(mix, 0, true);
-            self.beat_playing = true;
-        }
     }
 }

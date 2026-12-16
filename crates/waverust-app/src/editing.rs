@@ -1,4 +1,4 @@
-use crate::state::{MoveBy, Studio};
+use crate::state::{FadeSide, MoveBy, Studio};
 use std::collections::BTreeSet;
 use waverust_core::{Action, Clip, ClipId, MAX_FRAMES, display_name};
 use waverust_dsp as tempo;
@@ -43,15 +43,15 @@ impl Studio {
             self.selected = None;
             self.group.clear();
             self.drag = None;
+            self.drag_free = false;
             self.range = None;
             self.dirty = true;
-            self.refresh_beat();
             self.update_mix();
         }
     }
 
     pub fn snap(&self, frame: usize) -> usize {
-        if self.preferences.snap {
+        if self.preferences.snap && self.preferences.snap_to_beat {
             tempo::snap(frame, self.session.bpm, self.session.anchor)
         } else {
             frame
@@ -141,6 +141,7 @@ impl Studio {
         rows: isize,
         frames: isize,
         magnet: Option<usize>,
+        free: bool,
     ) -> MoveBy {
         let anchor_row = self.session.clip_location(anchor).map_or(0, |(row, _)| row);
         let ids = self.moving_clips();
@@ -174,14 +175,68 @@ impl Studio {
             ),
             frames: frames.clamp(min_frames, max_frames),
             guide: None,
+            new_track: false,
         };
-        if let Some(tolerance) = magnet
-            && let Some(clip) = self.clip(anchor)
+        self.plan_move_snap(anchor, &ids, min_frames, max_frames, magnet, &mut result);
+        if !self.preferences.auto_overlap && !free {
+            self.plan_move_no_overlap(anchor, &ids, min_frames, max_frames, &mut result);
+        }
+        result
+    }
+
+    /// Plans a move of the selected clips onto a new track created at the drop point.
+    pub fn plan_clip_move_new_track(
+        &self,
+        anchor: ClipId,
+        frames: isize,
+        magnet: Option<usize>,
+    ) -> MoveBy {
+        let ids = self.moving_clips();
+        let first = ids
+            .iter()
+            .filter_map(|&id| self.clip(id).map(|clip| clip.start))
+            .min()
+            .unwrap_or(0);
+        let last = ids
+            .iter()
+            .filter_map(|&id| self.clip(id).map(Clip::end))
+            .max()
+            .unwrap_or(MAX_FRAMES);
+        let min_frames = -(first as isize);
+        let max_frames = (MAX_FRAMES - last) as isize;
+        let mut result = MoveBy {
+            rows: 0,
+            frames: frames.clamp(min_frames, max_frames),
+            guide: None,
+            new_track: true,
+        };
+        self.plan_move_snap(anchor, &ids, min_frames, max_frames, magnet, &mut result);
+        result
+    }
+
+    fn plan_move_snap(
+        &self,
+        anchor: ClipId,
+        ids: &BTreeSet<ClipId>,
+        min_frames: isize,
+        max_frames: isize,
+        magnet: Option<usize>,
+        result: &mut MoveBy,
+    ) {
+        let Some(tolerance) = magnet else {
+            return;
+        };
+        if !self.preferences.snap {
+            return;
+        }
+        let Some(clip) = self.clip(anchor) else {
+            return;
+        };
+        let start = (clip.start as isize + result.frames) as usize;
+        let end = (clip.end() as isize + result.frames) as usize;
+        let mut best = tolerance.saturating_add(1);
+        let mut snapped = None;
         {
-            let start = (clip.start as isize + result.frames) as usize;
-            let end = (clip.end() as isize + result.frames) as usize;
-            let beat = self.snap(start);
-            let mut best = tolerance.saturating_add(1);
             let mut align = |target: usize, edge: usize| {
                 let distance = target.abs_diff(edge);
                 let candidate = result.frames + target as isize - edge as isize;
@@ -193,32 +248,91 @@ impl Studio {
                     None
                 }
             };
-            let mut snapped = align(beat, start);
-            let ids = &ids;
-            for target in std::iter::once(self.cursor).chain(
-                self.session
-                    .tracks
-                    .iter()
-                    .flat_map(|track| track.clips.iter())
-                    .filter(|clip| !ids.contains(&clip.id))
-                    .flat_map(|clip| [clip.start, clip.end()]),
-            ) {
-                if let Some(candidate) = align(target, start) {
-                    snapped = Some(candidate);
-                }
-                if let Some(candidate) = align(target, end) {
-                    snapped = Some(candidate);
-                }
+            if self.preferences.snap_to_beat {
+                let beat = self.snap(start);
+                snapped = align(beat, start);
             }
-            if let Some(snapped) = snapped {
-                result.frames = snapped;
+            if self.preferences.snap_to_clip_edges {
+                for target in std::iter::once(self.cursor).chain(
+                    self.session
+                        .tracks
+                        .iter()
+                        .flat_map(|track| track.clips.iter())
+                        .filter(|clip| !ids.contains(&clip.id))
+                        .flat_map(|clip| [clip.start, clip.end()]),
+                ) {
+                    if let Some(candidate) = align(target, start) {
+                        snapped = Some(candidate);
+                    }
+                    if let Some(candidate) = align(target, end) {
+                        snapped = Some(candidate);
+                    }
+                }
             }
         }
-        result
+        if let Some(snapped) = snapped {
+            result.frames = snapped;
+        }
+    }
+
+    /// When automatic overlaps are off, nudge a moved clip clear of clips already on its target
+    /// track, choosing the closest non-overlapping position.
+    fn plan_move_no_overlap(
+        &self,
+        anchor: ClipId,
+        ids: &BTreeSet<ClipId>,
+        min_frames: isize,
+        max_frames: isize,
+        result: &mut MoveBy,
+    ) {
+        let Some((anchor_row, _)) = self.clip_location(anchor) else {
+            return;
+        };
+        let Some(clip) = self.clip(anchor) else {
+            return;
+        };
+        let target_row = (anchor_row as isize + result.rows) as usize;
+        let Some(track) = self.session.tracks.get(target_row) else {
+            return;
+        };
+        let length = clip.length as isize;
+        for _ in 0..track.clips.len().saturating_add(1) {
+            let start = (clip.start as isize + result.frames).max(0);
+            let end = start + length;
+            let mut pushed = None;
+            for other in track.clips.iter().filter(|other| !ids.contains(&other.id)) {
+                let other_start = other.start as isize;
+                let other_end = other.end() as isize;
+                if start < other_end && end > other_start {
+                    let left = other_start - length - clip.start as isize;
+                    let right = other_end - clip.start as isize;
+                    let preferred = if result.frames >= 0 { right } else { left };
+                    let other_side = if result.frames >= 0 { left } else { right };
+                    let choice = if (min_frames..=max_frames).contains(&preferred) {
+                        preferred
+                    } else if (min_frames..=max_frames).contains(&other_side) {
+                        other_side
+                    } else {
+                        break;
+                    };
+                    let distance = (choice - result.frames).abs();
+                    if pushed.is_none_or(|(best, _)| distance < best) {
+                        pushed = Some((distance, choice));
+                    }
+                }
+            }
+            match pushed {
+                Some((_, frames)) if frames != result.frames => {
+                    result.frames = frames;
+                    result.guide = None;
+                }
+                _ => break,
+            }
+        }
     }
 
     pub fn apply_clip_move(&mut self, anchor: ClipId, movement: MoveBy) {
-        if movement.rows == 0 && movement.frames == 0 {
+        if !movement.new_track && movement.rows == 0 && movement.frames == 0 {
             return;
         }
         self.session.ensure_ids();
@@ -228,6 +342,8 @@ impl Studio {
         }
         let mut clips = Vec::with_capacity(ids.len());
         self.store_undo();
+        self.drag = None;
+        self.drag_free = false;
         for id in ids {
             if let Some((row, _)) = self.session.clip_location(id)
                 && let Some(clip) = self.session.remove_clip(id)
@@ -235,17 +351,30 @@ impl Studio {
                 clips.push((row, clip));
             }
         }
+        let new_track_id = movement.new_track.then(|| {
+            let name = self
+                .clip(anchor)
+                .map(|clip| display_name(&clip.path))
+                .or_else(|| clips.first().map(|(_, clip)| display_name(&clip.path)))
+                .unwrap_or_else(|| "Audio".into());
+            self.session.add_track(name)
+        });
         for (old_row, mut clip) in clips {
             let at = (clip.start as isize + movement.frames) as usize;
-            let row = (old_row as isize + movement.rows) as usize;
             clip.start = at.min(MAX_FRAMES - clip.length);
-            let target_track = self.session.tracks[row].id;
+            let target_track = match new_track_id {
+                Some(id) => id,
+                None => {
+                    let row = (old_row as isize + movement.rows) as usize;
+                    self.session.tracks[row].id
+                }
+            };
             let moved_id = self
                 .session
                 .insert_clip(target_track, clip)
                 .expect("destination track should exist");
             self.group.insert(moved_id);
-            if moved_id == anchor {
+            if moved_id == anchor || new_track_id.is_some() {
                 self.track = Some(target_track);
             }
         }
@@ -369,5 +498,38 @@ impl Studio {
         self.group.clear();
         self.range = None;
         self.update_mix();
+    }
+
+    pub fn reorder_track(&mut self, from: usize, to: usize) -> bool {
+        if self.session.tracks.len() < 2
+            || from >= self.session.tracks.len()
+            || to >= self.session.tracks.len()
+            || from == to
+        {
+            return false;
+        }
+        self.store_undo();
+        if !self.session.reorder_track(from, to) {
+            let _ = self.undo.pop();
+            return false;
+        }
+        if let Some(track_id) = self.track
+            && self.session.track_index(track_id).is_none()
+        {
+            self.track = self.session.tracks.first().map(|t| t.id);
+        }
+        self.update_mix();
+        true
+    }
+
+    pub fn set_fade(&mut self, id: ClipId, side: FadeSide, length: usize) {
+        let Some(clip) = self.session.clip_mut(id) else {
+            return;
+        };
+        match side {
+            FadeSide::In => clip.fade_in = length.min(clip.length),
+            FadeSide::Out => clip.fade_out = length.min(clip.length),
+        }
+        self.dirty = true;
     }
 }

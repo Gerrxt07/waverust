@@ -5,15 +5,20 @@ use crate::{
 use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
 use waverust_core::{Clip, Library, Track, display_name};
 
-const CLIP_HEADER_HEIGHT: f32 = 19.0;
+pub const CLIP_HEADER_HEIGHT: f32 = 14.0;
 
 pub struct ClipAppearance<'a> {
     pub track: &'a Track,
     pub clip: &'a Clip,
     pub start: usize,
     pub selected: bool,
+    /// Animated selection amount 0..1.
+    pub selection: f32,
     pub audible: bool,
     pub moving: bool,
+    /// Fades to draw (includes automatic crossfade spans when enabled).
+    pub fade_in: usize,
+    pub fade_out: usize,
 }
 
 pub fn paint_clip(
@@ -32,8 +37,11 @@ pub fn paint_clip(
         clip,
         start,
         selected,
+        selection,
         audible,
         moving,
+        fade_in,
+        fade_out,
     } = appearance;
 
     let tint = if audible {
@@ -41,6 +49,7 @@ pub fn paint_clip(
     } else {
         palette.border
     };
+    let sel = selection.clamp(0.0, 1.0);
     let body_fill = if !audible {
         palette
             .canvas
@@ -48,9 +57,7 @@ pub fn paint_clip(
     } else if moving {
         palette.panel.lerp_to_gamma(tint, 0.38)
     } else {
-        palette
-            .canvas
-            .lerp_to_gamma(tint, if selected { 0.38 } else { 0.24 })
+        palette.canvas.lerp_to_gamma(tint, 0.20 + 0.16 * sel)
     };
     let header_fill = if !audible {
         palette
@@ -59,9 +66,7 @@ pub fn paint_clip(
     } else if moving {
         palette.panel.lerp_to_gamma(tint, 0.56)
     } else {
-        palette
-            .canvas
-            .lerp_to_gamma(tint, if selected { 0.58 } else { 0.42 })
+        palette.canvas.lerp_to_gamma(tint, 0.38 + 0.20 * sel)
     };
 
     painter.rect_filled(shown, 4, body_fill);
@@ -157,14 +162,28 @@ pub fn paint_clip(
         }
     }
 
+    // Fade overlays and curve lines, drawn over the waveform with the handles at the top corners.
+    paint_fades(
+        painter,
+        body_rect,
+        axis,
+        start,
+        clip.length,
+        fade_in,
+        fade_out,
+        tint,
+        palette,
+        selected,
+    );
+
     if shown.width() >= 34.0 {
         painter
-            .with_clip_rect(header_rect.shrink2(vec2(5.0, 1.0)))
+            .with_clip_rect(header_rect.shrink2(vec2(5.0, 0.0)))
             .text(
-                pos2(header_rect.left() + 6.0, header_rect.center().y),
+                pos2(header_rect.left() + 5.0, header_rect.center().y),
                 Align2::LEFT_CENTER,
                 display_name(&clip.path),
-                FontId::proportional(11.5),
+                FontId::proportional(10.5),
                 if audible { palette.text } else { palette.muted },
             );
     }
@@ -177,13 +196,101 @@ pub fn paint_clip(
         }
     } else if audible {
         tint.gamma_multiply(0.8)
+            .lerp_to_gamma(palette.text, 0.18 * sel)
     } else {
         palette.border
     };
     painter.rect_stroke(
         shown,
         4,
-        Stroke::new(if selected { 1.75_f32 } else { 1.0 }, border_color),
+        Stroke::new(1.0_f32 + 0.75 * sel, border_color),
         StrokeKind::Inside,
     );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_fades(
+    painter: &egui::Painter,
+    body: Rect,
+    axis: TimelineAxis,
+    start: usize,
+    length: usize,
+    fade_in: usize,
+    fade_out: usize,
+    tint: egui::Color32,
+    palette: &Palette,
+    selected: bool,
+) {
+    if body.height() < 8.0 || body.width() < 6.0 {
+        return;
+    }
+    let paint = painter.with_clip_rect(body);
+    let clip_left = axis.x(start as f64);
+    let clip_right = axis.x((start + length) as f64);
+    let shade = egui::Color32::from_black_alpha(if palette.dark { 58 } else { 34 });
+    let line_color = if selected {
+        palette.text
+    } else {
+        tint.lerp_to_gamma(palette.text, 0.35)
+    };
+    let top = body.top() + 2.0;
+    let bottom = body.bottom() - 1.0;
+
+    if fade_in > 0 {
+        let end = axis
+            .x((start + fade_in.min(length)) as f64)
+            .clamp(body.left(), body.right());
+        let left = clip_left.clamp(body.left(), body.right());
+        if end > left {
+            paint.add(egui::Shape::convex_polygon(
+                vec![pos2(left, top), pos2(end, top), pos2(left, bottom)],
+                shade,
+                Stroke::NONE,
+            ));
+            paint.line_segment(
+                [pos2(left, bottom), pos2(end, top)],
+                Stroke::new(1.5_f32, line_color),
+            );
+            paint.rect_filled(
+                Rect::from_center_size(pos2(end, top), vec2(5.0, 5.0)),
+                1,
+                line_color,
+            );
+        }
+    } else {
+        paint.rect_filled(
+            Rect::from_center_size(pos2(body.left() + 3.0, top), vec2(5.0, 5.0)),
+            1,
+            line_color.gamma_multiply(0.55),
+        );
+    }
+
+    if fade_out > 0 {
+        let fade_start = axis
+            .x((start + length.saturating_sub(fade_out.min(length))) as f64)
+            .clamp(body.left(), body.right());
+        let right = clip_right.clamp(body.left(), body.right());
+        if right > fade_start {
+            paint.add(egui::Shape::convex_polygon(
+                vec![pos2(fade_start, top), pos2(right, top), pos2(right, bottom)],
+                shade,
+                Stroke::NONE,
+            ));
+            paint.line_segment(
+                [pos2(fade_start, top), pos2(right, bottom)],
+                Stroke::new(1.5_f32, line_color),
+            );
+            paint.rect_filled(
+                Rect::from_center_size(pos2(fade_start, top), vec2(5.0, 5.0)),
+                1,
+                line_color,
+            );
+        }
+    } else {
+        paint.rect_filled(
+            Rect::from_center_size(pos2(body.right() - 3.0, top), vec2(5.0, 5.0)),
+            1,
+            line_color.gamma_multiply(0.55),
+        );
+    }
 }

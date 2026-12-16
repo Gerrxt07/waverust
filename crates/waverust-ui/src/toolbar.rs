@@ -1,83 +1,45 @@
 use crate::{
-    theme::Palette,
+    theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{accent_button, capsule_divider, pill_toggle, segmented_pair},
+    widgets::{TransportIcon, capsule_divider, field, pill_toggle, readout, transport_button},
 };
 use eframe::egui::{
-    self, Color32, Context, CornerRadius, Frame, Margin, Rect, RichText, Stroke, Ui, vec2,
+    self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
 };
 use waverust_app::Studio;
-use waverust_core::{Action, MAX_BPM, MIN_BPM, STEPS_PER_BAR, beat_frames, display_name};
+use waverust_core::{Action, MAX_BPM, MIN_BPM, display_name};
 
-fn choice(ui: &mut Ui, label: &str, action: Action, command: &mut Option<Action>) {
-    if ui.button(label).clicked() {
+fn menu_choice(
+    ui: &mut Ui,
+    studio: &Studio,
+    palette: &Palette,
+    action: Action,
+    command: &mut Option<Action>,
+) {
+    ui.spacing_mut().interact_size.y = 22.0;
+    ui.spacing_mut().button_padding = vec2(8.0, 2.0);
+    let shortcut = studio
+        .preferences
+        .shortcuts
+        .get(&action)
+        .map(|binding| binding.key().to_string())
+        .unwrap_or_default();
+    let text = if shortcut.is_empty() {
+        action.label().to_string()
+    } else {
+        format!("{}    {shortcut}", action.label())
+    };
+    let response = ui.add(
+        egui::Button::new(RichText::new(text).size(12.0).color(palette.text))
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(RADIUS as u8))
+            .min_size(vec2(190.0, 22.0)),
+    );
+    if response.clicked() {
         *command = Some(action);
         ui.close();
     }
-}
-
-enum TransportIcon {
-    Play,
-    Pause,
-    Stop,
-}
-
-fn transport_button(
-    ui: &mut Ui,
-    palette: &Palette,
-    icon: TransportIcon,
-    active: bool,
-    hint: &str,
-) -> egui::Response {
-    let fill = if active {
-        palette.panel.lerp_to_gamma(palette.accent, 0.25)
-    } else {
-        palette.button
-    };
-    let stroke = if active {
-        Stroke::new(1.0_f32, palette.accent)
-    } else {
-        Stroke::new(1.0_f32, palette.hairline)
-    };
-    let response = ui
-        .add_sized(
-            [30.0, 26.0],
-            egui::Button::new("")
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(4)),
-        )
-        .on_hover_text(hint);
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
-    let at = response.rect.center();
-    let painter = ui.painter();
-    match icon {
-        TransportIcon::Play => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![
-                    at + vec2(-3.5, -5.5),
-                    at + vec2(5.5, 0.0),
-                    at + vec2(-3.5, 5.5),
-                ],
-                palette.accent,
-                Stroke::NONE,
-            ));
-        }
-        TransportIcon::Pause => {
-            for x in [-4.0, 1.5] {
-                painter.rect_filled(
-                    Rect::from_min_size(at + vec2(x, -5.5), vec2(2.5, 11.0)),
-                    1,
-                    palette.text,
-                );
-            }
-        }
-        TransportIcon::Stop => {
-            painter.rect_filled(Rect::from_center_size(at, vec2(9.5, 9.5)), 1, palette.text);
-        }
-    }
-    response
 }
 
 pub fn command_bars(
@@ -88,23 +50,26 @@ pub fn command_bars(
     command: &mut Option<Action>,
 ) {
     let accent = palette.accent;
+    // Menu bar: 32 px on the titlebar ground with a hairline below; items 22 px.
+    let bar_pad = ((MENU_BAR_H - MENU_ITEM_H) / 2.0) as i8;
     egui::TopBottomPanel::top("project_menu")
         .frame(
             Frame::new()
                 .fill(palette.chrome)
-                .inner_margin(Margin::symmetric(12, 4))
+                .inner_margin(Margin::symmetric(8, bar_pad))
                 .stroke(Stroke::new(1.0_f32, palette.hairline)),
         )
         .show(ctx, |ui| {
+            ui.spacing_mut().interact_size.y = MENU_ITEM_H;
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if let Some(logo) = logo {
                     ui.image((logo.id(), vec2(18.0, 18.0)));
                 }
                 ui.label(
                     RichText::new("WaveRust")
                         .strong()
-                        .size(13.0)
+                        .size(13.5)
                         .color(palette.text),
                 );
                 capsule_divider(ui, palette);
@@ -136,15 +101,7 @@ pub fn command_bars(
                         "Select",
                         &[Action::ClearRange, Action::Crop, Action::RippleDelete],
                     ),
-                    (
-                        "View",
-                        &[
-                            Action::ZoomIn,
-                            Action::ZoomOut,
-                            Action::Mode,
-                            Action::Settings,
-                        ],
-                    ),
+                    ("View", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
                     ("Transport", &[Action::Play, Action::Stop]),
                     (
                         "Tracks",
@@ -163,14 +120,39 @@ pub fn command_bars(
                     ("Analyze", &[Action::Analyze, Action::SetBeat]),
                 ];
                 ui.scope(|ui| {
+                    ui.spacing_mut().button_padding = vec2(8.0, 2.0);
+                    ui.spacing_mut().interact_size.y = MENU_ITEM_H;
                     ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                     ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+                    ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.button;
+                    ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
                     for &(label, actions) in menus {
                         ui.menu_button(RichText::new(label).size(12.0).color(palette.text), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             for &action in actions {
-                                choice(ui, action.label(), action, command);
+                                menu_choice(ui, studio, palette, action, command);
                             }
                         });
+                    }
+                    // Settings sits in the top menu bar beside Tracks, Tools and Analyze.
+                    let settings = ui.add(
+                        egui::Button::new(RichText::new("Settings").size(12.0).color(
+                            if studio.settings {
+                                accent
+                            } else {
+                                palette.text
+                            },
+                        ))
+                        .fill(if studio.settings {
+                            palette.panel.lerp_to_gamma(accent, 0.20)
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(RADIUS as u8)),
+                    );
+                    if settings.clicked() {
+                        *command = Some(Action::Settings);
                     }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -191,36 +173,26 @@ pub fn command_bars(
             });
         });
 
+    // Transport bar: 40 px on the panel ground, 6 px above and below.
     egui::TopBottomPanel::top("editor_tools")
         .frame(
             Frame::new()
                 .fill(palette.panel)
-                .inner_margin(Margin::symmetric(12, 7))
+                .inner_margin(Margin::symmetric(8, 6))
                 .stroke(Stroke::new(1.0_f32, palette.hairline)),
         )
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                if segmented_pair(ui, palette, "Editor", "Beat Maker", studio.beat_mode).is_some() {
-                    *command = Some(Action::Mode);
-                }
-
-                capsule_divider(ui, palette);
-
-                let running = studio.playing || studio.beat_playing;
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let running = studio.playing;
                 let play_tool = if running {
                     TransportIcon::Pause
                 } else {
                     TransportIcon::Play
                 };
-                let play_hint = if running {
-                    "Pause"
-                } else if studio.beat_mode {
-                    "Loop pattern"
-                } else {
-                    "Play"
-                };
-                if transport_button(ui, palette, play_tool, running, play_hint).clicked() {
+                if transport_button(ui, palette, play_tool, running, if running { "Pause" } else { "Play" })
+                    .clicked()
+                {
                     *command = Some(Action::Play);
                 }
                 if transport_button(
@@ -235,31 +207,13 @@ pub fn command_bars(
                     *command = Some(Action::Stop);
                 }
 
-                let position = if studio.beat_mode {
-                    let steps = studio.session.pattern.bars * STEPS_PER_BAR;
-                    let at = (studio.beat_position as f64 / (beat_frames(studio.session.bpm) / 4.0))
-                        .floor() as usize
-                        % steps;
-                    format!("{}.{:02}", at / 16 + 1, at % 16 + 1)
-                } else {
-                    time(studio.cursor)
-                };
+                ui.add_space(16.0);
+                readout(ui, palette, &time(studio.cursor), 128.0, palette.text);
 
-                palette.readout_frame().show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_sized(
-                        [76.0, 18.0],
-                        egui::Label::new(
-                            RichText::new(position)
-                                .monospace()
-                                .strong()
-                                .size(13.5)
-                                .color(palette.text),
-                        ),
-                    );
-                    capsule_divider(ui, palette);
+                ui.add_space(8.0);
+                field(ui, palette, |ui| {
                     let mut bpm = studio.session.bpm;
-                    if ui
+                    let changed = ui
                         .add_enabled(
                             studio.pending.is_none(),
                             egui::DragValue::new(&mut bpm)
@@ -269,47 +223,42 @@ pub fn command_bars(
                                 .suffix(" BPM"),
                         )
                         .on_hover_text("Project tempo · click to enter an exact BPM")
-                        .changed()
-                    {
+                        .changed();
+                    if changed {
                         studio.store_undo();
                         studio.session.bpm = bpm;
-                        studio.restart_beat();
                     }
+                    changed
                 });
 
-                if !studio.beat_mode
-                    && ui
-                        .add_enabled(
-                            studio.session.end() > 0 && studio.pending.is_none(),
-                            egui::Button::new(RichText::new("Detect tempo").size(12.0)),
-                        )
-                        .clicked()
+                ui.add_space(8.0);
+                if ui
+                    .add_enabled(
+                        studio.session.end() > 0 && studio.pending.is_none(),
+                        egui::Button::new(RichText::new("Detect tempo").size(12.0))
+                            .fill(palette.elevated)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(5))
+                            .min_size(vec2(0.0, 26.0)),
+                    )
+                    .on_hover_text("Detect the project tempo from the selected or first clip")
+                    .clicked()
                 {
                     *command = Some(Action::Analyze);
                 }
+
+                ui.add_space(4.0);
                 if pill_toggle(
                     ui,
                     palette,
                     "Snap",
                     studio.preferences.snap,
-                    "Snap moves to beats, clip edges or the playhead. Hold Alt to move freely.",
+                    "Snap moves to beat and clip edges. Hold Option (macOS) or Alt (Windows) to move freely.",
                 )
                 .clicked()
                 {
                     *command = Some(Action::Snap);
                 }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("Settings").size(12.0)).clicked() {
-                        *command = Some(Action::Settings);
-                    }
-                    if ui.button(RichText::new("Export WAV").size(12.0)).clicked() {
-                        *command = Some(Action::Export);
-                    }
-                    if accent_button(ui, palette, "Import audio").clicked() {
-                        *command = Some(Action::Import);
-                    }
-                });
             });
         });
 }
@@ -318,17 +267,18 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
     egui::TopBottomPanel::bottom("status")
         .frame(
             Frame::new()
-                .fill(palette.chrome)
-                .inner_margin(Margin::symmetric(12, 5))
+                .fill(palette.panel)
+                .inner_margin(Margin::symmetric(8, 2))
                 .stroke(Stroke::new(1.0_f32, palette.hairline)),
         )
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size.y = 18.0;
+            ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if studio.pending.is_some() {
                     ui.spinner();
                 }
-                if let Some((from, to)) = studio.range.filter(|_| !studio.beat_mode) {
+                if let Some((from, to)) = studio.range {
                     ui.label(
                         RichText::new(format!(
                             "Selection  {} – {}  ·  {}",
@@ -342,7 +292,7 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                     );
                     capsule_divider(ui, palette);
                 }
-                if !studio.beat_mode && studio.group.len() > 1 {
+                if studio.group.len() > 1 {
                     ui.label(
                         RichText::new(format!("{} clips selected", studio.group.len()))
                             .size(11.5)
@@ -350,8 +300,7 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                     );
                     capsule_divider(ui, palette);
                 }
-                if !studio.beat_mode
-                    && studio.range.is_none()
+                if studio.range.is_none()
                     && let Some(id) = studio.selected
                     && let Some(clip) = studio.clip(id)
                 {
