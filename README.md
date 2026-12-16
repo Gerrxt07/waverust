@@ -6,7 +6,7 @@ WaveRust is a native Rust editor for arranging original songs and local samples.
 
 ## Make a remix
 
-1. Choose **Import audio** or drop a song into the window. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
+1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
 2. Choose a sample folder. Search its files, select one and click **Preview**. Add a track, click the timeline to position the playhead, then use **Insert at playhead**.
 3. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, change BPM and use **Edit › Set beat at playhead**.
 4. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.

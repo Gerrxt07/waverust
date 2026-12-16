@@ -1,5 +1,6 @@
 use crate::{
-    app::{ClipDrag, Studio, name},
+    app::{ClipDrag, ImportTarget, Studio, name},
+    file_drop::FileDrop,
     preferences::{self, Action, Preferences, ZoomAnchor},
     session::MAX_FRAMES,
     tempo::{SAMPLE_RATE, beat_frames},
@@ -41,14 +42,11 @@ impl eframe::App for Studio {
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_discard() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
-        let dropped = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|file| file.path.clone())
-                .collect::<Vec<_>>()
-        });
-        self.import(ctx, dropped, None);
+        let dropped = if self.beat_mode {
+            None
+        } else {
+            FileDrop::read(ctx)
+        };
         let mut command = None;
         if let Some(key) = preferences::pressed(ctx) {
             if let Some(action) = self.binding {
@@ -271,7 +269,7 @@ impl eframe::App for Studio {
                 if self.beat_mode {
                     self.beat_maker(ui, &mut command);
                 } else {
-                    self.arrangement(ui, &mut command);
+                    self.arrangement(ui, &mut command, dropped);
                 }
             });
 
@@ -367,7 +365,12 @@ impl Studio {
         });
     }
 
-    fn arrangement(&mut self, ui: &mut Ui, command: &mut Option<Action>) {
+    fn arrangement(
+        &mut self,
+        ui: &mut Ui,
+        command: &mut Option<Action>,
+        file_drop: Option<FileDrop>,
+    ) {
         ui.horizontal(|ui| {
             ui.heading("Arrangement");
             if ui.button("+ Track").clicked() {
@@ -489,6 +492,8 @@ impl Studio {
         ui.add_space(3.0);
 
         let count = self.session.tracks.len();
+        let mut import_target = None;
+        let body_height = ui.available_height();
         egui::ScrollArea::vertical()
             .scroll_source(
                 egui::scroll_area::ScrollSource::SCROLL_BAR
@@ -496,23 +501,22 @@ impl Studio {
             )
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let size = vec2(width, RULER + ROW * count.max(1) as f32);
+                let height = (RULER + ROW * (count + 1) as f32).max(body_height);
+                let size = vec2(width, height);
                 let (_, rect) = ui.allocate_space(size);
                 let x = rect.left() + HEADER;
                 let grid = Rect::from_min_max(pos2(x, rect.top()), rect.right_bottom());
                 let ruler = Rect::from_min_size(grid.min, vec2(timeline_width, RULER));
-                let lanes = Rect::from_min_max(ruler.left_bottom(), grid.max);
+                let lanes = Rect::from_min_size(ruler.left_bottom(), vec2(timeline_width, ROW * count.max(1) as f32));
+                let drop_zone = Rect::from_min_max(ruler.left_bottom(), grid.max).intersect(ui.clip_rect());
                 let painter = ui.painter_at(grid);
                 let pos = |frame: usize| x + (frame as f64 - self.view_start as f64) as f32 * scale;
-                let frame = |point: f32| {
-                    (self.view_start as f64 + f64::from((point - x) / scale))
-                        .clamp(0.0, MAX_FRAMES as f64) as usize
-                };
                 let origin = self.view_start;
                 let x_for_frame = |value: usize| x + (value as f64 - origin as f64) as f32 * scale;
+                let frames_per_point = f64::from(SAMPLE_RATE) / f64::from(self.zoom);
                 let frame_for_x = |point: f32| {
-                    (origin as f64 + f64::from((point - x) / scale)).clamp(0.0, MAX_FRAMES as f64)
-                        as usize
+                    (origin as f64 + f64::from(point - x) * frames_per_point)
+                        .round().clamp(0.0, MAX_FRAMES as f64) as usize
                 };
                 let cursor_x = pos(self.cursor);
                 let grid_color = color(self.preferences.grid);
@@ -578,18 +582,18 @@ impl Studio {
                 if ruler_response.drag_started()
                     && let Some(press) = ui.input(|i| i.pointer.press_origin())
                 {
-                    self.range_start = Some(frame(press.x));
+                    self.range_start = Some(frame_for_x(press.x));
                 }
                 let mut drag_range = if ruler_response.dragged() || ruler_response.drag_stopped() {
                     self.range_start
-                        .zip(ui.input(|i| i.pointer.interact_pos()).map(|p| frame(p.x)))
+                        .zip(ui.input(|i| i.pointer.interact_pos()).map(|p| frame_for_x(p.x)))
                 } else {
                     None
                 };
                 let seek = ruler_response
                     .interact_pointer_pos()
                     .filter(|_| ruler_response.clicked())
-                    .map(|p| frame(p.x));
+                    .map(|p| frame_for_x(p.x));
                 let mut finish_range = ruler_response.drag_stopped();
                 let pending = self.pending.is_some();
                 let mut selected = None;
@@ -780,14 +784,39 @@ impl Studio {
                         }
                     }
                 }
-                if count == 0 {
-                    painter.text(
-                        lanes.center(),
-                        Align2::CENTER_CENTER,
-                        "Drop an audio file here or choose Import audio",
-                        FontId::proportional(15.0),
-                        MUTED,
-                    );
+                let new_track_top = ruler.bottom() + count as f32 * ROW;
+                let new_track = Rect::from_min_size(pos2(x, new_track_top), vec2(timeline_width, ROW))
+                    .intersect(drop_zone);
+                if new_track.is_positive() {
+                    painter.rect_stroke(new_track.shrink(5.0), 5, Stroke::new(1.0_f32, grid_color), StrokeKind::Inside);
+                    painter.text(new_track.center(), Align2::CENTER_CENTER, "Drop audio to create a track",
+                        FontId::proportional(14.0), MUTED);
+                }
+                if let Some(position) = file_drop.as_ref().and_then(|drop| drop.position)
+                    && drop_zone.contains(position)
+                    && ui.ctx().layer_id_at(position).is_none_or(|layer| layer == ui.layer_id())
+                {
+                    let row = ((position.y - ruler.bottom()) / ROW) as usize;
+                    let frame = frame_for_x(position.x);
+                    if !pending && frame < MAX_FRAMES {
+                        let top = if row < count {
+                            import_target = Some(ImportTarget::Track { row, frame });
+                            ruler.bottom() + row as f32 * ROW
+                        } else {
+                            import_target = Some(ImportTarget::NewTracks { frame });
+                            new_track_top
+                        };
+                        let bounds = Rect::from_min_size(pos2(x, top), vec2(timeline_width, ROW))
+                            .intersect(drop_zone);
+                        let accent = color(self.preferences.accent);
+                        painter.rect_filled(bounds, 5, accent.gamma_multiply(0.13));
+                        let guide_x = x_for_frame(frame);
+                        painter.line_segment([pos2(guide_x, drop_zone.top()), pos2(guide_x, bounds.bottom())],
+                            Stroke::new(2.0_f32, accent));
+                        painter.text(position + vec2(10.0, -9.0), Align2::LEFT_BOTTOM,
+                            format!("{} · {}", if row < count { "Insert audio" } else { "New track" }, time(frame)),
+                            FontId::monospace(13.0), TEXT);
+                    }
                 }
                 if let Some(drag) = clip_press {
                     if self.selected != Some(drag.anchor) && !self.group.contains(&drag.anchor) {
@@ -922,6 +951,19 @@ impl Studio {
                     }
                 }
             });
+        if let Some(drop) = file_drop
+            && !drop.paths.is_empty()
+        {
+            if let Some(target) = import_target {
+                self.import(ui.ctx(), drop.paths, target);
+            } else {
+                self.status = if self.pending.is_some() {
+                    "Finish the current task before dropping audio".into()
+                } else {
+                    "Drop audio on a track or below the tracks".into()
+                };
+            }
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1104,7 +1146,8 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| studio.arrangement(ui, &mut None));
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| studio.arrangement(ui, &mut None, None));
                 },
             );
         };
@@ -1141,7 +1184,8 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| studio.arrangement(ui, &mut None));
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| studio.arrangement(ui, &mut None, None));
                 },
             );
         };
@@ -1178,5 +1222,84 @@ mod tests {
         let after = (studio.cursor - studio.view_start) as f64 * f64::from(studio.zoom)
             / f64::from(SAMPLE_RATE);
         assert!((after - f64::from(studio.timeline_width) / 2.0).abs() <= 0.01);
+    }
+    #[test]
+    fn file_drop_imports_at_the_exact_position_in_a_lane_or_new_track() -> crate::audio::Result<()>
+    {
+        use crate::session::{Library, Mix, Session};
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("drop.wav");
+        let length = 4800;
+        let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.25; 2]; length])))]);
+        let mut fixture = Track::new("Fixture".into(), 0);
+        fixture.clips.push(Clip {
+            path: path.clone(),
+            start: 0,
+            offset: 0,
+            length,
+        });
+        let mix = Mix::new(
+            &Session {
+                tracks: vec![fixture],
+                ..Session::default()
+            },
+            &audio,
+        );
+        crate::audio::export(&path, &mix)?;
+        studio
+            .session
+            .tracks
+            .push(Track::new("Existing track".into(), 0));
+
+        let render = |studio: &mut Studio, drop: Option<FileDrop>| {
+            let mut drop = drop;
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        studio.arrangement(ui, &mut None, drop.take());
+                    });
+                },
+            );
+        };
+        let wait_for_import = |studio: &mut Studio| {
+            assert!(studio.pending.is_some());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while studio.pending.is_some() && std::time::Instant::now() < deadline {
+                studio.poll();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(studio.pending.is_none());
+        };
+
+        render(&mut studio, None);
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(310.0, 140.0)),
+                paths: vec![path.clone(), path.clone()],
+            }),
+        );
+        wait_for_import(&mut studio);
+        assert_eq!(studio.session.tracks.len(), 1);
+        assert_eq!(studio.session.tracks[0].clips[0].start, 50_000);
+        assert_eq!(studio.session.tracks[0].clips[1].start, 54_800);
+
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(410.0, 400.0)),
+                paths: vec![path],
+            }),
+        );
+        wait_for_import(&mut studio);
+        assert_eq!(studio.session.tracks.len(), 2);
+        assert_eq!(studio.session.tracks[1].clips[0].start, 100_000);
+        Ok(())
     }
 }

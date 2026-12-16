@@ -3254,14 +3254,16 @@ dependencies = [
 
 [[package]]
 name = "waverust"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
+ "core-graphics",
  "eframe",
  "rfd",
  "rodio",
  "serde",
  "serde_json",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

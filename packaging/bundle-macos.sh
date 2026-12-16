@@ -3,7 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 cargo build --locked --release
-bundle=target/dist/WaveRust.app
+bundle=${1:-target/dist/WaveRust.app}
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 icon_tmp=$(mktemp -d)
 trap 'rm -rf "$icon_tmp"' EXIT

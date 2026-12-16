@@ -8,6 +8,7 @@ mod audio;
 mod beat;
 mod beat_ui;
 
+mod file_drop;
 mod preferences;
 mod session;
 mod storage;

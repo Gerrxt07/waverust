@@ -13,12 +13,18 @@ use std::{
     sync::{Arc, mpsc},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportTarget {
+    NewTracks { frame: usize },
+    Track { row: usize, frame: usize },
+}
+
 pub enum Job {
     Imported(
         Vec<(PathBuf, Arc<Audio>)>,
         Vec<String>,
         Option<Tempo>,
-        Option<(usize, usize)>,
+        ImportTarget,
     ),
     Preview(PathBuf, Arc<Audio>),
     Opened(PathBuf, Session, Library),
@@ -193,16 +199,11 @@ impl Studio {
         self.persist_preferences();
     }
 
-    pub fn import(
-        &mut self,
-        ctx: &egui::Context,
-        paths: Vec<PathBuf>,
-        target: Option<(usize, usize)>,
-    ) {
+    pub fn import(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>, target: ImportTarget) {
         if paths.is_empty() {
             return;
         }
-        let estimate = self.session.end() == 0 && target.is_none();
+        let estimate = self.session.end() == 0 && matches!(target, ImportTarget::NewTracks { .. });
         let mut cache = self.audio.clone();
         self.job(ctx, "Reading audio…", move || {
             let mut imported = Vec::new();
@@ -226,7 +227,8 @@ impl Studio {
             }
             let guess = if estimate {
                 imported
-                    .first()
+                    .iter()
+                    .find(|(_, file)| matches!(target, ImportTarget::NewTracks { frame } if frame + file.frames.len() <= MAX_FRAMES))
                     .and_then(|(_, file)| tempo::detect(&file.frames))
             } else {
                 None
@@ -286,27 +288,50 @@ impl Studio {
         match result {
             Err(error) => self.status = error.to_string(),
             Ok(Job::Imported(files, errors, guess, target)) => {
-                if !files.is_empty() {
-                    self.store_undo();
-                    for (path, file) in files {
-                        let length = file.frames.len();
-                        self.audio.insert(path.clone(), file);
-                        let (track, start) = target.unwrap_or((self.session.tracks.len(), 0));
-                        self.insert(
-                            Clip {
-                                path,
-                                start: 0,
-                                offset: 0,
-                                length,
-                            },
-                            track,
-                            start,
-                        );
+                let mut errors = errors;
+                let mut frame = match target {
+                    ImportTarget::NewTracks { frame } | ImportTarget::Track { frame, .. } => frame,
+                };
+                let mut imported = false;
+                let mut estimate = guess;
+                for (path, file) in files {
+                    let length = file.frames.len();
+                    if frame + length > MAX_FRAMES {
+                        errors.push(format!(
+                            "{}: Clip would exceed the 30-minute timeline",
+                            name(&path)
+                        ));
+                        continue;
                     }
-                    self.status = "Audio imported".into();
-                    if guess.is_some() {
-                        self.set_tempo(guess);
+                    if !imported {
+                        self.store_undo();
+                        self.status = "Audio imported".into();
+                        imported = true;
                     }
+                    let row = match target {
+                        ImportTarget::NewTracks { .. } => self.session.tracks.len(),
+                        ImportTarget::Track { row, .. } => row,
+                    };
+                    self.audio.insert(path.clone(), file);
+                    self.insert(
+                        Clip {
+                            path,
+                            start: 0,
+                            offset: 0,
+                            length,
+                        },
+                        row,
+                        frame,
+                    );
+                    if let Some(mut found) = estimate.take() {
+                        found.first_beat += frame;
+                        self.set_tempo(Some(found));
+                    }
+                    if matches!(target, ImportTarget::Track { .. }) {
+                        frame += length;
+                    }
+                }
+                if imported {
                     self.update_mix();
                 }
                 if !errors.is_empty() {
@@ -453,7 +478,8 @@ impl Studio {
         }
         self.track = track;
         let clips = &mut self.session.tracks[track].clips;
-        self.selected = Some((track, clips.len()));
+        let id = (track, clips.len());
+        self.selected = Some(id);
         clips.push(clip);
     }
 
@@ -791,7 +817,7 @@ impl Studio {
                     .add_filter("Audio", audio::EXTENSIONS)
                     .pick_files()
                 {
-                    self.import(ctx, paths, None);
+                    self.import(ctx, paths, ImportTarget::NewTracks { frame: 0 });
                 }
             }
             Action::Open => {
@@ -969,7 +995,14 @@ impl Studio {
             }
             Action::Insert => {
                 if let Some(path) = self.sample.clone() {
-                    self.import(ctx, vec![path], Some((self.track, self.snap(self.cursor))));
+                    self.import(
+                        ctx,
+                        vec![path],
+                        ImportTarget::Track {
+                            row: self.track,
+                            frame: self.snap(self.cursor),
+                        },
+                    );
                 }
             }
             Action::Preview => {
