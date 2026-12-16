@@ -27,10 +27,51 @@ pub fn detect(frames: &[Frame]) -> Option<Tempo> {
             rise
         })
         .collect();
+    if let Some(tempo) = detect_period(&onset) {
+        return Some(tempo);
+    }
+
+    // Long intros, breakdowns, and other sections can obscure a stable pulse
+    // elsewhere in the analyzed portion.
+    const SECTION: usize = 24 * SAMPLE_RATE as usize / HOP;
+    if onset.len() <= SECTION {
+        return None;
+    }
+    onset
+        .chunks(SECTION)
+        .enumerate()
+        .find_map(|(index, section)| {
+            let mut tempo = detect_period(section)?;
+            let offset = index * SECTION * HOP;
+            tempo.first_beat = ((tempo.first_beat + offset) as f64)
+                .rem_euclid(beat_frames(tempo.bpm))
+                .round() as usize;
+            Some(tempo)
+        })
+}
+
+fn detect_period(onset: &[f32]) -> Option<Tempo> {
     if onset.len() < 4 * SAMPLE_RATE as usize / HOP {
         return None;
     }
-    let power = onset.iter().map(|value| value * value).sum::<f32>();
+    let mut sum = 0.0_f32;
+    const COARSE_WIDTH: usize = 7;
+    // Allow a few milliseconds of timing variation for the coarse match.
+    // The fine fit below still uses the original, unsmoothed transients.
+    let mut coarse: Vec<_> = onset
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            sum += value;
+            if index >= COARSE_WIDTH {
+                sum -= onset[index - COARSE_WIDTH];
+            }
+            sum.max(0.0)
+        })
+        .collect();
+    let mean = coarse.iter().sum::<f32>() / coarse.len() as f32;
+    coarse.iter_mut().for_each(|value| *value -= mean);
+    let power = coarse.iter().map(|value| value * value).sum::<f32>();
     if power < 0.00001 {
         return None;
     }
@@ -38,9 +79,9 @@ pub fn detect(frames: &[Frame]) -> Option<Tempo> {
     let max_lag = HOPS_PER_MINUTE / MIN_BPM;
     let (lag, strength) = (min_lag.ceil() as usize..=max_lag.floor() as usize)
         .map(|lag| {
-            let score = onset[lag..]
+            let score = coarse[lag..]
                 .iter()
-                .zip(&onset)
+                .zip(&coarse)
                 .map(|(a, b)| a * b)
                 .sum::<f32>()
                 / power;
@@ -170,5 +211,27 @@ mod tests {
             let beat = start + (80.0 * step).round() as usize;
             assert!(snap(beat, tempo.bpm, tempo.first_beat).abs_diff(beat) <= HOP);
         }
+    }
+    #[test]
+    fn locates_a_steady_section_after_an_irregular_intro() {
+        let intro = SAMPLE_RATE as usize * 24;
+        let mut frames = vec![[0.0; 2]; intro + SAMPLE_RATE as usize * 24];
+        let mut random = 17_u32;
+        for chunk in frames[..intro].as_chunks_mut::<HOP>().0 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if random.is_multiple_of(7) {
+                chunk.fill([0.85; 2]);
+            }
+        }
+        let expected = 166.52;
+        let step = beat_frames(expected);
+        let start = intro + 4_090;
+        for beat in 0..65 {
+            let at = start + (beat as f64 * step).round() as usize;
+            frames[at..at + HOP].fill([0.4; 2]);
+        }
+        let tempo = detect(&frames).unwrap();
+        assert!((tempo.bpm - expected).abs() < 0.04, "{}", tempo.bpm);
+        assert!(snap(start, tempo.bpm, tempo.first_beat).abs_diff(start) < HOP * 2);
     }
 }

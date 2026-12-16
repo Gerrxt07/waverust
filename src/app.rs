@@ -263,7 +263,8 @@ impl Studio {
             self.session.anchor = guess.first_beat;
             self.status = format!("Estimated tempo {:.2} BPM", guess.bpm);
         } else {
-            self.status = "No steady beat detected. Set BPM by hand.".into();
+            self.status =
+                "Tempo unclear. Editing is ready. Set BPM manually to align the beat grid.".into();
         }
     }
 
@@ -488,6 +489,50 @@ impl Studio {
 
     pub fn clip(&self, (row, index): ClipId) -> &Clip {
         &self.session.tracks[row].clips[index]
+    }
+
+    pub fn clip_at(&self, row: usize, frame: usize) -> Option<ClipId> {
+        self.session
+            .tracks
+            .get(row)?
+            .clips
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, clip)| clip.start <= frame && frame < clip.end())
+            .map(|(index, _)| (row, index))
+    }
+
+    fn clip_to_split(&self) -> Option<ClipId> {
+        let spans_cursor = |&id: &ClipId| {
+            let clip = self.clip(id);
+            clip.start < self.cursor && self.cursor < clip.end()
+        };
+        self.selected
+            .filter(spans_cursor)
+            .or_else(|| self.clip_at(self.track, self.cursor).filter(spans_cursor))
+    }
+
+    pub fn can_edit(&self, action: Action) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        let has_audio = self.range.map_or(self.selected.is_some(), |(from, to)| {
+            self.session.tracks.get(self.track).is_some_and(|track| {
+                track
+                    .clips
+                    .iter()
+                    .any(|clip| clip.start < to && clip.end() > from)
+            })
+        });
+        match action {
+            Action::Cut | Action::Copy => has_audio,
+            Action::Paste => !self.clipboard.is_empty(),
+            Action::Split => self.clip_to_split().is_some(),
+            Action::Crop => self.range.is_some() && has_audio,
+            Action::RippleDelete => self.range.is_some(),
+            _ => true,
+        }
     }
 
     pub fn pick_clips(&mut self, row: usize, clip: Option<usize>, extend: bool) {
@@ -901,7 +946,12 @@ impl Studio {
                 }
             }
             Action::Split | Action::TrimStart | Action::TrimEnd => {
-                if let Some((t, i)) = self.selected {
+                let target = if action == Action::Split {
+                    self.clip_to_split()
+                } else {
+                    self.selected
+                };
+                if let Some((t, i)) = target {
                     let mut clip = self.session.tracks[t].clips[i].clone();
                     if let Some(right) = clip.split(self.cursor) {
                         self.store_undo();
@@ -914,6 +964,9 @@ impl Studio {
                         if action == Action::Split {
                             clips.insert(i + 1, right);
                             self.selected = Some((t, i + 1));
+                            self.track = t;
+                            self.range = None;
+                            self.status = "Clip split".into();
                         }
                         self.update_mix();
                     }
@@ -921,11 +974,22 @@ impl Studio {
             }
             Action::Delete | Action::Cut | Action::Crop | Action::RippleDelete => {
                 if action == Action::Cut {
-                    self.clipboard = self.selected_clips();
+                    let clips = self.selected_clips();
+                    if clips.is_empty() {
+                        return;
+                    }
+                    self.clipboard = clips;
+                    self.status = "Audio cut".into();
                 }
                 self.remove_selection(action);
             }
-            Action::Copy => self.clipboard = self.selected_clips(),
+            Action::Copy => {
+                let clips = self.selected_clips();
+                if !clips.is_empty() {
+                    self.clipboard = clips;
+                    self.status = "Audio copied".into();
+                }
+            }
             Action::Paste => self.paste_clips(self.clipboard.clone(), self.snap(self.cursor)),
             Action::Duplicate => {
                 if let Some(end) = self.range.map(|(_, end)| end).or_else(|| {

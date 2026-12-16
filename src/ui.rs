@@ -613,24 +613,16 @@ impl Studio {
                 *command = Some(Action::RangeTool);
             }
             ui.separator();
-            for (label, action, enabled) in [
-                (
-                    "Cut",
-                    Action::Cut,
-                    self.selected.is_some() || self.range.is_some(),
-                ),
-                (
-                    "Copy",
-                    Action::Copy,
-                    self.selected.is_some() || self.range.is_some(),
-                ),
-                ("Paste", Action::Paste, true),
-                ("Split", Action::Split, self.selected.is_some()),
-                ("Keep range", Action::Crop, self.range.is_some()),
-                ("Ripple delete", Action::RippleDelete, self.range.is_some()),
+            for (label, action, hint) in [
+                ("Cut", Action::Cut, "Click a clip or drag a time range"),
+                ("Copy", Action::Copy, "Click a clip or drag a time range"),
+                ("Paste", Action::Paste, "Copy or cut audio first"),
+                ("Split", Action::Split, "Place the playhead inside a clip"),
+                ("Keep range", Action::Crop, "Drag a time range that contains audio"),
+                ("Ripple delete", Action::RippleDelete, "Drag a time range to delete"),
             ] {
-                if ui
-                    .add_enabled(enabled, egui::Button::new(label))
+                if ui.add_enabled(self.can_edit(action), egui::Button::new(label))
+                    .on_disabled_hover_text(hint)
                     .on_hover_text(action.label())
                     .clicked()
                 {
@@ -922,7 +914,9 @@ impl Studio {
                     if lane_response.clicked()
                         && let Some(p) = lane_response.interact_pointer_pos()
                     {
-                        selected = Some((row, None, Some(frame_for_x(p.x))));
+                        let frame = frame_for_x(p.x);
+                        let clip = self.clip_at(row, frame).map(|(_, index)| index);
+                        selected = Some((row, clip, Some(frame)));
                     }
                     if self.range_tool {
                         if lane_response.drag_started()
@@ -1571,5 +1565,63 @@ mod tests {
             12.0
         );
         assert_eq!(axis.frame(246.0) as usize, start + 3);
+    }
+    #[test]
+    fn select_tool_can_edit_a_clip_after_tempo_detection_fails() {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let path = PathBuf::from("no-beat.wav");
+        let length = 2 * SAMPLE_RATE as usize;
+        studio
+            .audio
+            .insert(path.clone(), Arc::new(Audio::new(vec![[0.0; 2]; length])));
+        let mut track = Track::new("No beat".into(), 0);
+        track.clips.push(Clip {
+            path,
+            start: 0,
+            offset: 0,
+            length,
+        });
+        studio.session.tracks.push(track);
+        studio.range_tool = true;
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender.send(Ok(crate::app::Job::Detected(None))).unwrap();
+        studio.pending = Some(receiver);
+        studio.poll();
+        assert!(studio.status.starts_with("Tempo unclear"));
+        let click = pos2(310.0, 140.0);
+        for pressed in [None, Some(true), Some(false)] {
+            let mut events = vec![egui::Event::PointerMoved(click)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos: click,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1000.0, 620.0))),
+                    events,
+                    ..egui::RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .show(ctx, |ui| studio.arrangement(ui, &mut None, None));
+                },
+            );
+        }
+        assert_eq!(studio.selected, Some((0, 0)));
+        assert!(
+            studio.can_edit(Action::Cut)
+                && studio.can_edit(Action::Copy)
+                && studio.can_edit(Action::Split)
+        );
+        studio.run(&ctx, Action::Copy);
+        assert!(studio.can_edit(Action::Paste));
+        studio.run(&ctx, Action::Split);
+        assert_eq!(studio.session.tracks[0].clips[0].end(), 50_000);
+        assert_eq!(studio.session.tracks[0].clips[1].offset, 50_000);
     }
 }

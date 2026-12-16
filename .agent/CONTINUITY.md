@@ -6,3 +6,4 @@
 - 2026-12-16T20:57:04+01:00 [CODE] Separated the project menu from the workspace and transport toolbar. Tempo analysis now refines the beat period and phase across up to two minutes and displays BPM to two decimals.
 - 2026-12-16T21:02:47+01:00 [CODE] Added saved Light and Dark themes with separate color settings, a compact desktop-style toolbar and a version label in the status bar.
 - 2026-12-16T21:15:02+01:00 [CODE] Aligned track de-emphasis with playback mute and solo, added sample-detail waveform zoom and documented the wxDragon migration in TODO.md.
+- 2026-12-16T21:29:58+01:00 [CODE] Fixed clip selection in Select mode and verified editing after a failed tempo estimate. Tempo detection can fall back to a steady section of the audio.
