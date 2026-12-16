@@ -248,15 +248,56 @@ pub enum ZoomAnchor {
     Pointer,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Appearance {
+    pub accent: [u8; 3],
+    pub background: [u8; 3],
+    pub grid: [u8; 3],
+    pub playhead: [u8; 3],
+}
+
+impl Theme {
+    pub const fn colors(self) -> Appearance {
+        match self {
+            Self::Light => Appearance {
+                accent: [55, 96, 142],
+                background: [250, 251, 252],
+                grid: [190, 201, 214],
+                playhead: [181, 59, 49],
+            },
+            Self::Dark => Appearance {
+                accent: [153, 182, 217],
+                background: [48, 51, 58],
+                grid: [92, 100, 113],
+                playhead: [238, 151, 129],
+            },
+        }
+    }
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Theme::Light.colors()
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub shortcuts: BTreeMap<Action, Binding>,
     pub folder: Option<PathBuf>,
-    pub accent: [u8; 3],
-    pub background: [u8; 3],
-    pub grid: [u8; 3],
-    pub playhead: [u8; 3],
+    pub theme: Theme,
+    #[serde(flatten)]
+    pub light_colors: Appearance,
+    pub dark_colors: Appearance,
     pub snap: bool,
     pub zoom_anchor: ZoomAnchor,
     #[serde(default)]
@@ -271,10 +312,9 @@ impl Default for Preferences {
                 .filter_map(|a| Some((a, a.default_binding()?)))
                 .collect(),
             folder: None,
-            accent: [50, 94, 151],
-            background: [247, 249, 252],
-            grid: [190, 201, 214],
-            playhead: [190, 62, 52],
+            theme: Theme::Light,
+            light_colors: Theme::Light.colors(),
+            dark_colors: Theme::Dark.colors(),
             snap: true,
             zoom_anchor: ZoomAnchor::default(),
             fine_move_shortcuts: true,
@@ -283,6 +323,20 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn colors(&self) -> Appearance {
+        match self.theme {
+            Theme::Light => self.light_colors,
+            Theme::Dark => self.dark_colors,
+        }
+    }
+
+    pub fn colors_mut(&mut self) -> &mut Appearance {
+        match self.theme {
+            Theme::Light => &mut self.light_colors,
+            Theme::Dark => &mut self.dark_colors,
+        }
+    }
+
     pub fn migrate(&mut self) {
         if !self.fine_move_shortcuts {
             for action in [
@@ -299,12 +353,13 @@ impl Preferences {
             }
             self.fine_move_shortcuts = true;
         }
-        let defaults = Self::default();
+        let colors = &mut self.light_colors;
+        let defaults = Theme::Light.colors();
         for (color, previous, next) in [
-            (&mut self.accent, [105, 224, 192], defaults.accent),
-            (&mut self.background, [21, 25, 34], defaults.background),
-            (&mut self.grid, [49, 59, 76], defaults.grid),
-            (&mut self.playhead, [130, 247, 215], defaults.playhead),
+            (&mut colors.accent, [105, 224, 192], defaults.accent),
+            (&mut colors.background, [21, 25, 34], defaults.background),
+            (&mut colors.grid, [49, 59, 76], defaults.grid),
+            (&mut colors.playhead, [130, 247, 215], defaults.playhead),
         ] {
             if *color == previous {
                 *color = next;
@@ -325,5 +380,24 @@ mod tests {
         let saved = serde_json::to_string(&preferences).unwrap();
         let reopened: Preferences = serde_json::from_str(&saved).unwrap();
         assert!(reopened.zoom_anchor == ZoomAnchor::Pointer);
+    }
+    #[test]
+    fn theme_and_separate_colors_survive_old_preferences_and_restart() {
+        let mut preferences: Preferences =
+            serde_json::from_str(r#"{"accent":[10,20,30]}"#).unwrap();
+        assert!(preferences.theme == Theme::Light);
+        assert_eq!(preferences.colors().accent, [10, 20, 30]);
+        preferences.theme = Theme::Dark;
+        assert_eq!(
+            preferences.colors().background,
+            Theme::Dark.colors().background
+        );
+        preferences.colors_mut().accent = [180, 191, 204];
+        let saved = serde_json::to_string(&preferences).unwrap();
+        let mut reopened: Preferences = serde_json::from_str(&saved).unwrap();
+        assert!(reopened.theme == Theme::Dark);
+        assert_eq!(reopened.colors().accent, [180, 191, 204]);
+        reopened.theme = Theme::Light;
+        assert_eq!(reopened.colors().accent, [10, 20, 30]);
     }
 }

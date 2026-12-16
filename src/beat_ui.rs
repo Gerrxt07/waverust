@@ -3,8 +3,9 @@ use crate::{
     beat::{MAX_BARS, MAX_LANES, STEPS_PER_BAR},
     preferences::Action,
     tempo::beat_frames,
+    theme::Palette,
 };
-use eframe::egui::{self, Color32, RichText, Ui, vec2};
+use eframe::egui::{self, RichText, Ui, vec2};
 
 impl Studio {
     pub fn beat_maker(&mut self, ui: &mut Ui, command: &mut Option<Action>) {
@@ -12,11 +13,8 @@ impl Studio {
         let mut changed = false;
         let mut remove = None;
         let available = self.pending.is_none();
-        let accent = Color32::from_rgb(
-            self.preferences.accent[0],
-            self.preferences.accent[1],
-            self.preferences.accent[2],
-        );
+        let palette = Palette::new(&self.preferences);
+        let accent = palette.accent;
         let step_frames = beat_frames(self.session.bpm) / 4.0;
         let play_step = self.beat_playing.then(|| {
             ((self.beat_position as f64 / step_frames).floor() as usize)
@@ -127,20 +125,14 @@ impl Studio {
                                         let background = if active {
                                             accent
                                         } else if (step / 4) % 2 == 0 {
-                                            Color32::from_rgb(216, 226, 238)
+                                            palette.button
                                         } else {
-                                            Color32::from_rgb(231, 236, 244)
+                                            palette.panel
                                         };
                                         let stroke = if play_step == Some(index) {
-                                            egui::Stroke::new(
-                                                2.0_f32,
-                                                Color32::from_rgb(181, 81, 49),
-                                            )
+                                            egui::Stroke::new(2.0_f32, palette.playhead)
                                         } else {
-                                            egui::Stroke::new(
-                                                1.0_f32,
-                                                Color32::from_rgb(173, 187, 205),
-                                            )
+                                            egui::Stroke::new(1.0_f32, palette.border)
                                         };
                                         let response = ui
                                             .add_sized(
@@ -156,9 +148,9 @@ impl Studio {
                                                 step + 1
                                             ));
                                         let dot = if active {
-                                            Color32::WHITE
+                                            palette.on_accent()
                                         } else {
-                                            Color32::from_rgb(112, 132, 155)
+                                            palette.muted
                                         };
                                         ui.painter().circle_filled(
                                             response.rect.center(),

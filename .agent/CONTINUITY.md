@@ -4,3 +4,4 @@
 - 2026-12-16T19:27:00+01:00 [DECISIONS] Project files reference original audio by absolute path. The tempo grid guides placement at original audio speed.
 - 2026-12-16T20:42:00+01:00 [CODE] Added grouped clip and track moves, waveform previews, edge snapping, free movement and configurable millisecond nudges.
 - 2026-12-16T20:57:04+01:00 [CODE] Separated the project menu from the workspace and transport toolbar. Tempo analysis now refines the beat period and phase across up to two minutes and displays BPM to two decimals.
+- 2026-12-16T21:02:47+01:00 [CODE] Added saved Light and Dark themes with separate color settings, a compact desktop-style toolbar and a version label in the status bar.

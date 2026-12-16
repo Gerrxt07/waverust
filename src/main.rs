@@ -13,6 +13,7 @@ mod preferences;
 mod session;
 mod storage;
 mod tempo;
+mod theme;
 mod ui;
 
 fn main() -> eframe::Result {

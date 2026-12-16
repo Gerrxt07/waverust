@@ -1,9 +1,10 @@
 use crate::{
     app::{ClipDrag, ImportTarget, Studio, name},
     file_drop::FileDrop,
-    preferences::{self, Action, Preferences, ZoomAnchor},
+    preferences::{self, Action, Preferences, Theme, ZoomAnchor},
     session::MAX_FRAMES,
     tempo::{MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames},
+    theme::{Palette, color},
 };
 use eframe::egui::{
     self, Align2, Color32, Context, FontId, Frame, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -13,19 +14,62 @@ use eframe::egui::{
 const HEADER: f32 = 202.0;
 const ROW: f32 = 100.0;
 const RULER: f32 = 36.0;
-const PANEL: Color32 = Color32::from_rgb(235, 239, 245);
-const TEXT: Color32 = Color32::from_rgb(31, 45, 64);
-const MUTED: Color32 = Color32::from_rgb(82, 99, 120);
-
-fn color(rgb: [u8; 3]) -> Color32 {
-    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
-}
-
 fn choice(ui: &mut Ui, label: &str, action: Action, command: &mut Option<Action>) {
     if ui.button(label).clicked() {
         *command = Some(action);
         ui.close();
     }
+}
+
+enum TransportIcon {
+    Play,
+    Pause,
+    Stop,
+}
+
+fn transport_button(
+    ui: &mut Ui,
+    palette: &Palette,
+    icon: TransportIcon,
+    hint: &str,
+) -> egui::Response {
+    let response = ui
+        .add_sized([34.0, 29.0], egui::Button::new(""))
+        .on_hover_text(hint);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), hint));
+    let at = response.rect.center();
+    let painter = ui.painter();
+    match icon {
+        TransportIcon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    at + vec2(-4.0, -6.0),
+                    at + vec2(6.0, 0.0),
+                    at + vec2(-4.0, 6.0),
+                ],
+                palette.accent,
+                Stroke::NONE,
+            ));
+        }
+        TransportIcon::Pause => {
+            for x in [-4.5, 1.5] {
+                painter.rect_filled(
+                    Rect::from_min_size(at + vec2(x, -6.0), vec2(3.0, 12.0)),
+                    1,
+                    palette.text,
+                );
+            }
+        }
+        TransportIcon::Stop => {
+            painter.rect_filled(
+                Rect::from_center_size(at, vec2(11.0, 11.0)),
+                1,
+                palette.text,
+            );
+        }
+    }
+    response
 }
 
 fn time(frame: usize) -> String {
@@ -60,26 +104,23 @@ impl eframe::App for Studio {
             }
         }
 
-        let accent = color(self.preferences.accent);
-        let mut visuals = egui::Visuals::light();
-        visuals.override_text_color = Some(TEXT);
-        visuals.panel_fill = PANEL;
-        visuals.window_fill = Color32::from_rgb(249, 251, 254);
-        visuals.extreme_bg_color = Color32::WHITE;
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(221, 229, 239);
-        visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(201, 216, 236);
-        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
-        visuals.selection.bg_fill = Color32::from_rgb(185, 210, 241);
-        visuals.selection.stroke.color = accent;
-        ctx.set_visuals(visuals);
+        let palette = Palette::new(&self.preferences);
+        if ctx.style().visuals.dark_mode != palette.dark {
+            let frame_theme = if palette.dark {
+                egui::SystemTheme::Dark
+            } else {
+                egui::SystemTheme::Light
+            };
+            ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(frame_theme));
+        }
+        ctx.set_visuals(palette.visuals());
 
-        self.command_bars(ctx, accent, &mut command);
+        self.command_bars(ctx, &palette, &mut command);
 
         egui::TopBottomPanel::bottom("status")
             .frame(
                 Frame::new()
-                    .fill(PANEL)
+                    .fill(palette.panel)
                     .inner_margin(egui::Margin::symmetric(14, 7)),
             )
             .show(ctx, |ui| {
@@ -113,8 +154,20 @@ impl eframe::App for Studio {
                     if self.pending.is_some() {
                         ui.spinner();
                     }
-                    ui.add(egui::Label::new(RichText::new(&self.status).color(MUTED)).truncate())
-                        .on_hover_text(&self.status);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                                .monospace()
+                                .color(palette.muted),
+                        );
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(&self.status).color(palette.muted))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&self.status);
+                        });
+                    });
                 });
             });
 
@@ -122,7 +175,7 @@ impl eframe::App for Studio {
             .exact_width(232.0)
             .frame(
                 Frame::new()
-                    .fill(PANEL)
+                    .fill(palette.panel)
                     .inner_margin(egui::Margin::same(13)),
             )
             .show(ctx, |ui| self.library(ui, &mut command));
@@ -130,7 +183,7 @@ impl eframe::App for Studio {
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(color(self.preferences.background))
+                    .fill(palette.canvas)
                     .inner_margin(egui::Margin::same(10)),
             )
             .show(ctx, |ui| {
@@ -151,13 +204,14 @@ impl eframe::App for Studio {
 }
 
 impl Studio {
-    fn command_bars(&mut self, ctx: &Context, accent: Color32, command: &mut Option<Action>) {
+    fn command_bars(&mut self, ctx: &Context, palette: &Palette, command: &mut Option<Action>) {
+        let accent = palette.accent;
         egui::TopBottomPanel::top("project_menu")
             .frame(
                 Frame::new()
-                    .fill(Color32::from_rgb(248, 250, 253))
+                    .fill(palette.chrome)
                     .inner_margin(egui::Margin::symmetric(12, 4))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(216, 224, 235))),
+                    .stroke(Stroke::new(1.0_f32, palette.border)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -220,13 +274,16 @@ impl Studio {
                         ),
                         ("Analyze", &[Action::Analyze, Action::SetBeat]),
                     ];
-                    for &(label, actions) in menus {
-                        ui.menu_button(label, |ui| {
-                            for &action in actions {
-                                choice(ui, action.label(), action, command);
-                            }
-                        });
-                    }
+                    ui.scope(|ui| {
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                        for &(label, actions) in menus {
+                            ui.menu_button(label, |ui| {
+                                for &action in actions {
+                                    choice(ui, action.label(), action, command);
+                                }
+                            });
+                        }
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if self.dirty {
                             ui.label(RichText::new("•").color(accent));
@@ -235,16 +292,18 @@ impl Studio {
                             .path
                             .as_deref()
                             .map_or_else(|| "Untitled project".into(), name);
-                        ui.add(egui::Label::new(RichText::new(&title).color(MUTED)).truncate())
-                            .on_hover_text(title);
+                        ui.add(
+                            egui::Label::new(RichText::new(&title).color(palette.muted)).truncate(),
+                        )
+                        .on_hover_text(title);
                     });
                 });
             });
         egui::TopBottomPanel::top("editor_tools")
-            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(12, 9)))
+            .frame(Frame::new().fill(palette.panel).inner_margin(egui::Margin::symmetric(12, 9)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.group(|ui| {
+                    ui.scope(|ui| {
                         let editor = ui.selectable_label(!self.beat_mode, "Editor");
                         let beat = ui.selectable_label(self.beat_mode, "Beat Maker");
                         if (editor.clicked() && self.beat_mode) || (beat.clicked() && !self.beat_mode) {
@@ -253,11 +312,12 @@ impl Studio {
                     });
                     ui.separator();
                     let running = self.playing || self.beat_playing;
-                    let play_label = if running { "Pause" } else if self.beat_mode { "Loop" } else { "Play" };
-                    if ui.add_sized([56.0, 28.0], egui::Button::new(play_label)).clicked() {
+                    let play_tool = if running { TransportIcon::Pause } else { TransportIcon::Play };
+                    let play_hint = if running { "Pause" } else if self.beat_mode { "Loop pattern" } else { "Play" };
+                    if transport_button(ui, palette, play_tool, play_hint).clicked() {
                         *command = Some(Action::Play);
                     }
-                    if ui.add_sized([44.0, 28.0], egui::Button::new("Stop")).clicked() {
+                    if transport_button(ui, palette, TransportIcon::Stop, "Stop / Return to start").clicked() {
                         *command = Some(Action::Stop);
                     }
                     let position = if self.beat_mode {
@@ -265,7 +325,7 @@ impl Studio {
                         let at = (self.beat_position as f64 / (beat_frames(self.session.bpm) / 4.0)).floor() as usize % steps;
                         format!("{}.{}", at / 16 + 1, at % 16 + 1)
                     } else { time(self.cursor) };
-                    ui.add_sized([104.0, 28.0], egui::Label::new(RichText::new(position).monospace().size(15.0).color(accent)));
+                    ui.add_sized([104.0, 28.0], egui::Label::new(RichText::new(position).monospace().size(15.0).color(palette.text)));
                     ui.separator();
                     let mut bpm = self.session.bpm;
                     if ui.add_enabled(self.pending.is_none(), egui::DragValue::new(&mut bpm)
@@ -288,7 +348,7 @@ impl Studio {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Settings").clicked() { *command = Some(Action::Settings); }
                         if ui.button("Export WAV").clicked() { *command = Some(Action::Export); }
-                        if ui.add(egui::Button::new(RichText::new("Import audio").color(Color32::WHITE).strong()).fill(accent)).clicked() {
+                        if ui.add(egui::Button::new(RichText::new("Import audio").color(palette.on_accent()).strong()).fill(accent)).clicked() {
                             *command = Some(Action::Import);
                         }
                     });
@@ -297,13 +357,14 @@ impl Studio {
     }
 
     fn library(&mut self, ui: &mut Ui, command: &mut Option<Action>) {
+        let palette = Palette::new(&self.preferences);
         ui.heading("Sample library");
         ui.add_space(8.0);
         if ui.button("Choose folder…").clicked() {
             *command = Some(Action::Library);
         }
         if let Some(folder) = &self.preferences.folder {
-            ui.add(egui::Label::new(RichText::new(name(folder)).color(MUTED)).truncate())
+            ui.add(egui::Label::new(RichText::new(name(folder)).color(palette.muted)).truncate())
                 .on_hover_text(folder.display().to_string());
         }
         ui.add_space(6.0);
@@ -341,7 +402,7 @@ impl Studio {
         if self.samples.is_empty() {
             ui.label(
                 RichText::new("Choose a local folder with kicks, loops or other audio.")
-                    .color(MUTED),
+                    .color(palette.muted),
             );
             return;
         }
@@ -384,8 +445,8 @@ impl Studio {
         command: &mut Option<Action>,
         file_drop: Option<FileDrop>,
     ) {
+        let palette = Palette::new(&self.preferences);
         ui.horizontal(|ui| {
-            ui.heading("Arrangement");
             if ui.button("+ Track").clicked() {
                 *command = Some(Action::AddTrack);
             }
@@ -430,7 +491,7 @@ impl Studio {
                 if ui.button("−").on_hover_text("Zoom out").clicked() {
                     *command = Some(Action::ZoomOut);
                 }
-                ui.label(RichText::new("Zoom").color(MUTED));
+                ui.label(RichText::new("Zoom").color(palette.muted));
             });
         });
         let width = ui.available_width();
@@ -495,14 +556,25 @@ impl Studio {
                     .request_repaint_after(std::time::Duration::from_millis(16));
             }
         }
-        ui.add_enabled(
-            max_start > 0,
-            egui::Slider::new(&mut self.view_start, 0..=max_start)
-                .show_value(false)
-                .text("Timeline position"),
-        )
-        .on_hover_text("Shift + scroll to pan · Cmd/Ctrl + scroll to zoom");
-        ui.add_space(3.0);
+        egui::TopBottomPanel::bottom("timeline_scroll")
+            .frame(
+                Frame::new()
+                    .fill(palette.panel)
+                    .inner_margin(egui::Margin::symmetric(8, 3)),
+            )
+            .show_inside(ui, |ui| {
+                ui.spacing_mut().slider_width = ui.available_width() - 8.0;
+                let response = ui
+                    .add_enabled(
+                        max_start > 0,
+                        egui::Slider::new(&mut self.view_start, 0..=max_start).show_value(false),
+                    )
+                    .on_hover_text("Timeline position · Shift + scroll to pan");
+                if response.changed() {
+                    self.follow_playhead = false;
+                }
+            });
+        ui.add_space(4.0);
 
         let count = self.session.tracks.len();
         let mut import_target = None;
@@ -532,14 +604,14 @@ impl Studio {
                         .round().clamp(0.0, MAX_FRAMES as f64) as usize
                 };
                 let cursor_x = pos(self.cursor);
-                let grid_color = color(self.preferences.grid);
-                painter.rect_filled(ruler, 3, PANEL);
+                let grid_color = palette.grid;
+                painter.rect_filled(ruler, 3, palette.panel);
                 ui.painter().text(
                     pos2(rect.left() + 8.0, ruler.center().y),
                     Align2::LEFT_CENTER,
                     "Tracks",
                     FontId::proportional(13.0),
-                    TEXT,
+                    palette.text,
                 );
                 let beat = beat_frames(self.session.bpm);
                 let step = if beat * f64::from(scale) < 10.0 { 4 } else { 1 };
@@ -572,7 +644,7 @@ impl Studio {
                                 (index * step / 4 + 1).to_string()
                             },
                             FontId::monospace(11.0),
-                            MUTED,
+                            palette.muted,
                         );
                         if 4.0 * beat * f64::from(scale) >= 55.0 {
                             let at = (anchor + index as f64 * stride).max(0.0) as usize;
@@ -581,7 +653,7 @@ impl Studio {
                                 Align2::LEFT_BOTTOM,
                                 time(at),
                                 FontId::monospace(10.0),
-                                MUTED,
+                                palette.muted,
                             );
                         }
                     }
@@ -634,9 +706,9 @@ impl Studio {
                         header,
                         6,
                         if row == self.track {
-                            PANEL.lerp_to_gamma(tint, 0.18)
+                            palette.panel.lerp_to_gamma(tint, 0.18)
                         } else {
-                            PANEL
+                            palette.panel
                         },
                     );
                     ui.painter().rect_filled(
@@ -711,7 +783,7 @@ impl Studio {
                                 .color_edit_button_srgb(&mut fields.5)
                                 .on_hover_text("Waveform color")
                                 .changed();
-                            ui.label(RichText::new("Track / Wave").color(MUTED).small());
+                            ui.label(RichText::new("Track / Wave").color(palette.muted).small());
                         });
                     });
                     if changed {
@@ -803,7 +875,7 @@ impl Studio {
                 if new_track.is_positive() {
                     painter.rect_stroke(new_track.shrink(5.0), 5, Stroke::new(1.0_f32, grid_color), StrokeKind::Inside);
                     painter.text(new_track.center(), Align2::CENTER_CENTER, "Drop audio to create a track",
-                        FontId::proportional(14.0), MUTED);
+                        FontId::proportional(14.0), palette.muted);
                 }
                 if let Some(position) = file_drop.as_ref().and_then(|drop| drop.position)
                     && drop_zone.contains(position)
@@ -821,14 +893,14 @@ impl Studio {
                         };
                         let bounds = Rect::from_min_size(pos2(x, top), vec2(timeline_width, ROW))
                             .intersect(drop_zone);
-                        let accent = color(self.preferences.accent);
+                        let accent = palette.accent;
                         painter.rect_filled(bounds, 5, accent.gamma_multiply(0.13));
                         let guide_x = x_for_frame(frame);
                         painter.line_segment([pos2(guide_x, drop_zone.top()), pos2(guide_x, bounds.bottom())],
                             Stroke::new(2.0_f32, accent));
                         painter.text(position + vec2(10.0, -9.0), Align2::LEFT_BOTTOM,
                             format!("{} · {}", if row < count { "Insert audio" } else { "New track" }, time(frame)),
-                            FontId::monospace(13.0), TEXT);
+                            FontId::monospace(13.0), palette.text);
                     }
                 }
                 if let Some(drag) = clip_press {
@@ -871,7 +943,7 @@ impl Studio {
                         let x = x_for_frame(guide);
                         painter.line_segment(
                             [pos2(x, ruler.top()), pos2(x, lanes.bottom())],
-                            Stroke::new(1.5_f32, color(self.preferences.accent)),
+                            Stroke::new(1.5_f32, palette.accent),
                         );
                     }
                     if let Some(p) = pointer {
@@ -881,14 +953,14 @@ impl Studio {
                             Align2::LEFT_BOTTOM,
                             time(start),
                             FontId::monospace(13.0),
-                            TEXT,
+                            palette.text,
                         );
                     }
                 }
                 if let Some((a, b)) = drag_range.or(self.range) {
                     let left = x_for_frame(a.min(b));
                     let right = x_for_frame(a.max(b));
-                    let shade = Color32::from_rgba_unmultiplied(44, 99, 168, 51);
+                    let shade = palette.accent.gamma_multiply(0.25);
                     let top = lanes.top() + range_row.unwrap_or(self.track) as f32 * ROW;
                     for (y, bottom) in [
                         (ruler.top(), ruler.bottom()),
@@ -901,14 +973,14 @@ impl Studio {
                             painter.rect_stroke(
                                 selection,
                                 0,
-                                Stroke::new(1.0_f32, color(self.preferences.accent)),
+                                Stroke::new(1.0_f32, palette.accent),
                                 StrokeKind::Inside,
                             );
                         }
                     }
                 }
                 if (grid.left()..=grid.right()).contains(&cursor_x) {
-                    let cursor = color(self.preferences.playhead);
+                    let cursor = palette.playhead;
                     painter.line_segment(
                         [pos2(cursor_x, grid.top()), pos2(cursor_x, grid.bottom())],
                         Stroke::new(1.5_f32, cursor),
@@ -990,6 +1062,7 @@ impl Studio {
         active: bool,
         moving: bool,
     ) {
+        let palette = Palette::new(&self.preferences);
         let shown = bounds.intersect(lane);
         if !shown.is_positive() {
             return;
@@ -998,14 +1071,18 @@ impl Studio {
         let tint = color(track.color);
         let clip = self.clip(id);
         let fill = if moving {
-            Color32::from_rgb(240, 246, 254).lerp_to_gamma(tint, 0.3)
+            palette.panel.lerp_to_gamma(tint, 0.35)
         } else {
             tint.gamma_multiply(if active { 0.48 } else { 0.31 })
         };
         painter.rect_filled(shown, 5, fill);
         if let Some(file) = self.audio.get(&clip.path) {
             let center = shown.center().y + 6.0;
-            let wave = color(track.waveform);
+            let wave = if palette.dark && track.waveform == [30, 65, 110] {
+                tint.lerp_to_gamma(palette.text, 0.62)
+            } else {
+                color(track.waveform)
+            };
             let mut pixel = shown.left().ceil();
             let start = clip.offset;
             let end = start + clip.length;
@@ -1027,7 +1104,7 @@ impl Studio {
                 Align2::LEFT_TOP,
                 name(&clip.path),
                 FontId::proportional(12.0),
-                TEXT,
+                palette.text,
             );
         }
         painter.rect_stroke(
@@ -1039,6 +1116,7 @@ impl Studio {
     }
 
     fn settings_panel(&mut self, ctx: &Context) {
+        let palette = Palette::new(&self.preferences);
         let mut open = self.settings;
         let mut changed = false;
         egui::Window::new("Settings").open(&mut open).default_width(420.0).show(ctx, |ui| {
@@ -1052,18 +1130,20 @@ impl Studio {
             ui.horizontal(|ui| {
                 ui.heading("Appearance");
                 if ui.small_button("Reset colors").clicked() {
-                    let defaults = Preferences::default();
-                    self.preferences.accent = defaults.accent;
-                    self.preferences.background = defaults.background;
-                    self.preferences.grid = defaults.grid;
-                    self.preferences.playhead = defaults.playhead;
+                    *self.preferences.colors_mut() = self.preferences.theme.colors();
                     changed = true;
                 }
             });
+            ui.horizontal(|ui| {
+                ui.label("Theme");
+                changed |= ui.selectable_value(&mut self.preferences.theme, Theme::Light, "Light").changed();
+                changed |= ui.selectable_value(&mut self.preferences.theme, Theme::Dark, "Dark").changed();
+            });
             egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
+                let colors = self.preferences.colors_mut();
                 for (label, value) in [
-                    ("Accent", &mut self.preferences.accent), ("Timeline", &mut self.preferences.background),
-                    ("Beat grid", &mut self.preferences.grid), ("Playhead", &mut self.preferences.playhead),
+                    ("Accent", &mut colors.accent), ("Timeline", &mut colors.background),
+                    ("Beat grid", &mut colors.grid), ("Playhead", &mut colors.playhead),
                 ] {
                     ui.label(label);
                     changed |= ui.color_edit_button_srgb(value).changed();
@@ -1079,7 +1159,7 @@ impl Studio {
                     changed = true;
                 }
             });
-            ui.label(RichText::new("Click a binding and press a key combination. Reusing one moves it to the new action.").color(MUTED));
+            ui.label(RichText::new("Click a binding and press a key combination. Reusing one moves it to the new action.").color(palette.muted));
             egui::ScrollArea::vertical().max_height(388.0).show(ui, |ui| {
                 egui::Grid::new("shortcuts").striped(true).min_col_width(105.0).show(ui, |ui| {
                     for action in Action::ALL {
