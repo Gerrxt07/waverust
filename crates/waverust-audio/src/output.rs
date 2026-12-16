@@ -11,7 +11,6 @@ pub const BLOCK: usize = 512;
 /// Abstraction over real-time audio playback and transport state for decoupling and headless tests.
 pub trait AudioEngine {
     fn play(&mut self, mix: Mix, start: usize, looped: bool);
-    fn preview(&mut self, mix: Mix);
     fn update_loop(&self, mix: Mix);
     fn position(&self) -> Option<usize>;
     fn stop(&mut self);
@@ -20,7 +19,6 @@ pub trait AudioEngine {
 pub struct Output {
     stream: OutputStream,
     transport: Option<Sink>,
-    preview: Option<Sink>,
     loop_updates: Option<mpsc::Sender<Mix>>,
 }
 
@@ -29,13 +27,11 @@ impl Output {
         Ok(Self {
             stream: OutputStreamBuilder::open_default_stream()?,
             transport: None,
-            preview: None,
             loop_updates: None,
         })
     }
 
     pub fn play(&mut self, mix: Mix, start: usize, looped: bool) {
-        self.preview = None;
         let updates = if looped {
             let (send, receive) = mpsc::channel();
             self.loop_updates = Some(send);
@@ -56,19 +52,6 @@ impl Output {
         self.transport = Some(sink);
     }
 
-    pub fn preview(&mut self, mix: Mix) {
-        let sink = Sink::connect_new(self.stream.mixer());
-        sink.append(RenderSource {
-            mix,
-            start: 0,
-            frame: 0,
-            updates: None,
-            channel: 0,
-            block: [[0.0; 2]; BLOCK],
-        });
-        self.preview = Some(sink);
-    }
-
     pub fn update_loop(&self, mix: Mix) {
         if let Some(send) = &self.loop_updates {
             let _ = send.send(mix);
@@ -84,7 +67,6 @@ impl Output {
 
     pub fn stop(&mut self) {
         self.transport = None;
-        self.preview = None;
         self.loop_updates = None;
     }
 }
@@ -92,10 +74,6 @@ impl Output {
 impl AudioEngine for Output {
     fn play(&mut self, mix: Mix, start: usize, looped: bool) {
         Self::play(self, mix, start, looped);
-    }
-
-    fn preview(&mut self, mix: Mix) {
-        Self::preview(self, mix);
     }
 
     fn update_loop(&self, mix: Mix) {
@@ -119,7 +97,6 @@ pub struct NullOutput {
     pub start: usize,
     pub cursor_offset: usize,
     pub end: usize,
-    pub preview_count: usize,
     pub loop_update_count: std::sync::atomic::AtomicUsize,
 }
 
@@ -146,10 +123,6 @@ impl AudioEngine for NullOutput {
         self.start = start;
         self.cursor_offset = 0;
         self.end = mix.end;
-    }
-
-    fn preview(&mut self, _mix: Mix) {
-        self.preview_count += 1;
     }
 
     fn update_loop(&self, _mix: Mix) {

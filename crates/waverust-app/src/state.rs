@@ -47,9 +47,6 @@ pub struct Studio {
     pub follow_playhead: bool,
     pub drag: Option<ClipDrag>,
     pub group: BTreeSet<ClipId>,
-    pub samples: Vec<PathBuf>,
-    pub sample: Option<PathBuf>,
-    pub search: String,
     pub status: String,
     pub settings: bool,
     pub binding: Option<waverust_core::Action>,
@@ -81,11 +78,7 @@ impl Studio {
             .unwrap_or_default();
         preferences.migrate();
         let opener: AudioOpener = Box::new(|| Ok(Box::new(Output::open()?)));
-        let mut studio = Self::with_ports(preferences, opener, notifier);
-        if let Some(folder) = studio.preferences.folder.clone() {
-            studio.scan(folder);
-        }
-        studio
+        Self::with_ports(preferences, opener, notifier)
     }
 
     pub fn with_preferences(preferences: Preferences) -> Self {
@@ -110,9 +103,6 @@ impl Studio {
             follow_playhead: true,
             drag: None,
             group: BTreeSet::new(),
-            samples: Vec::new(),
-            sample: None,
-            search: String::new(),
             status: "Ready".into(),
             settings: false,
             binding: None,
@@ -155,13 +145,6 @@ impl Studio {
         let rx = spawn_job(&self.notifier, work);
         self.set_status(label);
         self.pending = Some(rx);
-    }
-
-    pub fn scan(&mut self, folder: PathBuf) {
-        self.job("Scanning sample folder…", move || {
-            let files = storage::scan(&folder)?;
-            Ok(Job::Scanned(folder, files))
-        });
     }
 
     pub fn persist_preferences(&mut self) {

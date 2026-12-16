@@ -1,6 +1,5 @@
 pub mod dialogs;
 pub mod file_drop;
-pub mod library_panel;
 pub mod settings;
 pub mod shortcuts;
 pub mod theme;
@@ -99,15 +98,6 @@ impl eframe::App for WaveRustApp {
             &mut command,
         );
         toolbar::status_bar(&self.studio, ctx, &palette);
-
-        egui::SidePanel::left("browser")
-            .resizable(true)
-            .default_width(280.0)
-            .width_range(200.0..=560.0)
-            .frame(Frame::new().fill(palette.panel))
-            .show(ctx, |ui| {
-                library_panel::library_panel(&mut self.studio, ui, &mut command);
-            });
 
         egui::CentralPanel::default()
             .frame(

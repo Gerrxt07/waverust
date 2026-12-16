@@ -330,34 +330,6 @@ impl Studio {
                 self.settings = !self.settings;
                 self.binding = None;
             }
-            Action::Library => {
-                if let Some(folder) = dialogs.pick_folder() {
-                    self.scan(folder);
-                }
-            }
-            Action::Insert => {
-                if let Some(path) = self.sample.clone() {
-                    self.import(
-                        vec![path],
-                        ImportTarget::Track {
-                            row: self.active_track_index(),
-                            frame: self.snap(self.cursor),
-                        },
-                    );
-                }
-            }
-            Action::Preview => {
-                if let Some(path) = self.sample.clone() {
-                    let existing = self.audio.get(&path).cloned();
-                    self.job("Loading preview…", move || {
-                        let file = match existing {
-                            Some(file) => file,
-                            None => Arc::new(storage::decode(&path, MAX_FRAMES)?),
-                        };
-                        Ok(Job::Preview(path, file))
-                    });
-                }
-            }
             Action::NudgeLeft | Action::NudgeRight | Action::NudgeBack | Action::NudgeForward => {
                 if self.range.is_none()
                     && self.drag.is_none()

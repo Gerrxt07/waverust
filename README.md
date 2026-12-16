@@ -2,17 +2,16 @@
 
 ![WaveRust logo](assets/waverust.png)
 
-WaveRust is a native Rust editor for arranging original songs and local samples. It supports Apple Silicon macOS and 64-bit Windows.
+WaveRust is a native Rust editor for arranging songs and audio files. It supports Apple Silicon macOS and 64-bit Windows.
 
-The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with the sample browser on the left and Settings in the top menu bar.
+The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
 ## Make a remix
 
 1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
-2. Choose a sample folder. Search its files, select one and click **Preview**. Add a track, click the timeline to position the playhead, then use **Insert at playhead**.
-3. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
-4. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
-5. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
+2. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
+3. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
+4. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
 
 Use **Move** to drag clips. Shift-click clips to move them together, or click a track number to select all its clips and Shift-click more track numbers. Grab any selected clip to move the group. The waveform preview tracks the destination and a guide shows when a clip edge snaps. Hold Alt (Option on Mac) while dragging to bypass snapping. Use Left/Right for 1 ms nudges or Shift + Left/Right for 10 ms. Nudge keys can be reassigned in Settings.
 

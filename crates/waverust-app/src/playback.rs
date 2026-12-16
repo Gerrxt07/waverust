@@ -5,7 +5,7 @@ use crate::{
 };
 use std::sync::mpsc;
 use waverust_audio::{AudioEngine, Mix};
-use waverust_core::{Clip, Library, MAX_FRAMES, Session, Track, display_name};
+use waverust_core::{Clip, MAX_FRAMES, display_name};
 
 impl Studio {
     pub fn update_mix(&mut self) {
@@ -89,20 +89,6 @@ impl Studio {
                     self.set_status(errors.join(" · "));
                 }
             }
-            Ok(Job::Preview(path, file)) => {
-                self.set_status(format!("Previewing {}", display_name(&path)));
-                let mut track = Track::new(display_name(&path), 0);
-                track
-                    .clips
-                    .push(Clip::new(path.clone(), 0, 0, file.frames.len()));
-                let audio = Library::from([(path, file)]);
-                let session = Session::with_tracks(vec![track]);
-                let mix = Mix::new(&session, &audio);
-                self.pause();
-                if let Some(output) = self.output() {
-                    output.preview(mix);
-                }
-            }
             Ok(Job::Opened(path, mut session, audio)) => {
                 self.reset();
                 session.ensure_ids();
@@ -112,15 +98,6 @@ impl Studio {
                 self.path = Some(path.clone());
                 self.events.push(AppEvent::ProjectOpened(path));
                 self.set_status("Project opened");
-            }
-            Ok(Job::Scanned(folder, files)) => {
-                let count = files.len();
-                self.set_status(format!("{count} samples"));
-                self.samples = files;
-                self.sample = None;
-                self.preferences.folder = Some(folder.clone());
-                self.persist_preferences();
-                self.events.push(AppEvent::LibraryScanned(folder, count));
             }
             Ok(Job::Detected(guess)) => {
                 if guess.is_some() {

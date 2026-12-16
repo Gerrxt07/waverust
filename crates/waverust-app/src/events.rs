@@ -8,6 +8,5 @@ pub enum AppEvent {
     ProjectSaved(PathBuf),
     AudioImported(usize),
     Exported(PathBuf),
-    LibraryScanned(PathBuf, usize),
     AudioError(String),
 }

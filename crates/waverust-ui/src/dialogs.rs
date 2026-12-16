@@ -46,8 +46,4 @@ impl DialogService for RfdDialogs {
             .add_filter("WAV audio", &["wav"])
             .save_file()
     }
-
-    fn pick_folder(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new().pick_folder()
-    }
 }

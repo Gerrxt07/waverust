@@ -103,10 +103,7 @@ pub fn command_bars(
                     ),
                     ("View", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
                     ("Transport", &[Action::Play, Action::Stop]),
-                    (
-                        "Tracks",
-                        &[Action::AddTrack, Action::RemoveTrack, Action::Library],
-                    ),
+                    ("Tracks", &[Action::AddTrack, Action::RemoveTrack]),
                     (
                         "Tools",
                         &[

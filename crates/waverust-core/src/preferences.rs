@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Action {
@@ -27,9 +26,6 @@ pub enum Action {
     SetBeat,
     Snap,
     Settings,
-    Library,
-    Insert,
-    Preview,
     ZoomIn,
     ZoomOut,
     ZoomFit,
@@ -45,7 +41,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 35] = [
         Self::Import,
         Self::Open,
         Self::Save,
@@ -69,9 +65,6 @@ impl Action {
         Self::SetBeat,
         Self::Snap,
         Self::Settings,
-        Self::Library,
-        Self::Insert,
-        Self::Preview,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ZoomFit,
@@ -111,9 +104,6 @@ impl Action {
             Self::SetBeat => "Set beat at playhead",
             Self::Snap => "Toggle snapping",
             Self::Settings => "Settings",
-            Self::Library => "Choose sample folder",
-            Self::Insert => "Insert selected sample",
-            Self::Preview => "Preview selected sample",
             Self::ZoomIn => "Zoom in",
             Self::ZoomOut => "Zoom out",
             Self::ZoomFit => "Fit selection or project",
@@ -156,7 +146,6 @@ impl Action {
             Self::Redo => ("Z", true, true),
             Self::Snap => ("G", false, false),
             Self::Settings => ("Comma", true, false),
-            Self::Insert => ("Enter", false, false),
             Self::ZoomIn => ("Equals", false, false),
             Self::ZoomOut => ("Minus", false, false),
             _ => return None,
@@ -260,11 +249,27 @@ impl Default for Appearance {
     }
 }
 
+fn deserialize_shortcuts<'de, D>(deserializer: D) -> Result<BTreeMap<Action, Binding>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let stored = BTreeMap::<String, Binding>::deserialize(deserializer)?;
+    let mut shortcuts = BTreeMap::new();
+    for (name, binding) in stored {
+        let deserializer =
+            serde::de::value::StringDeserializer::<serde::de::value::Error>::new(name);
+        if let Ok(action) = Action::deserialize(deserializer) {
+            shortcuts.insert(action, binding);
+        }
+    }
+    Ok(shortcuts)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    #[serde(deserialize_with = "deserialize_shortcuts")]
     pub shortcuts: BTreeMap<Action, Binding>,
-    pub folder: Option<PathBuf>,
     pub theme: Theme,
     #[serde(flatten)]
     pub light_colors: Appearance,
@@ -290,7 +295,6 @@ impl Default for Preferences {
                 .into_iter()
                 .filter_map(|a| Some((a, a.default_binding()?)))
                 .collect(),
-            folder: None,
             theme: Theme::Light,
             light_colors: Theme::Light.colors(),
             dark_colors: Theme::Dark.colors(),
@@ -419,5 +423,41 @@ mod tests {
         assert!(!reopened.cancel_drop_on_track_list);
         assert!(!reopened.track_reorder);
         assert!(!reopened.animations);
+    }
+
+    #[test]
+    fn legacy_sample_preferences_still_load_and_are_dropped() {
+        let mut saved = serde_json::to_value(Preferences::default()).unwrap();
+        let shortcuts = saved["shortcuts"].as_object_mut().unwrap();
+        shortcuts.insert(
+            "Library".into(),
+            serde_json::json!({"key": "L", "command": true, "ctrl": false, "alt": false, "shift": false}),
+        );
+        shortcuts.insert(
+            "Insert".into(),
+            serde_json::json!({"key": "Enter", "command": false, "ctrl": false, "alt": false, "shift": false}),
+        );
+        shortcuts.insert(
+            "Preview".into(),
+            serde_json::json!({"key": "P", "command": true, "ctrl": false, "alt": false, "shift": false}),
+        );
+        saved["folder"] = serde_json::json!("/tmp/samples");
+        let preferences: Preferences = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            preferences.shortcuts.len(),
+            Preferences::default().shortcuts.len()
+        );
+        assert!(preferences.shortcuts.contains_key(&Action::Snap));
+        assert!(preferences.shortcuts.keys().all(|action| {
+            !matches!(
+                action.label(),
+                "Choose sample folder" | "Insert selected sample" | "Preview selected sample"
+            )
+        }));
+        let resaved = serde_json::to_string(&preferences).unwrap();
+        assert!(!resaved.contains("folder"));
+        assert!(!resaved.contains("Library"));
+        assert!(!resaved.contains("Insert"));
+        assert!(!resaved.contains("Preview"));
     }
 }

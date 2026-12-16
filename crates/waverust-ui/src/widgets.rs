@@ -1,46 +1,8 @@
 use crate::theme::{CONTROL_H, Palette, RADIUS, RADIUS_SM};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, vec2,
+    Stroke, Ui, vec2,
 };
-
-pub fn button(ui: &mut Ui, palette: &Palette, label: &str) -> Response {
-    let fill = if ui.ctx().is_pointer_over_area() {
-        palette.button
-    } else {
-        palette.elevated
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(12.0, 4.0);
-        ui.add(
-            egui::Button::new(RichText::new(label).size(12.0).color(palette.text))
-                .fill(fill)
-                .stroke(Stroke::NONE)
-                .corner_radius(CornerRadius::same(5))
-                .min_size(vec2(0.0, CONTROL_H)),
-        )
-    })
-    .inner
-}
-
-pub fn default_button(ui: &mut Ui, palette: &Palette, label: &str) -> Response {
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(16.0, 4.0);
-        ui.add(
-            egui::Button::new(
-                RichText::new(label)
-                    .size(12.0)
-                    .strong()
-                    .color(palette.on_accent()),
-            )
-            .fill(palette.accent)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(5))
-            .min_size(vec2(0.0, CONTROL_H)),
-        )
-    })
-    .inner
-}
 
 /// Applies the inset field look to widgets added inside `ui`.
 pub fn field_style(ui: &mut Ui, palette: &Palette) {
@@ -207,11 +169,6 @@ pub fn pill_toggle(
     .on_hover_text(hint)
 }
 
-/// Primary accent action pill button.
-pub fn accent_button(ui: &mut Ui, palette: &Palette, label: &str) -> Response {
-    default_button(ui, palette, label)
-}
-
 /// Compact square DAW badge toggle (used for track Mute / Solo indicators).
 pub fn mini_badge(
     ui: &mut Ui,
@@ -319,61 +276,4 @@ pub fn readout(ui: &mut Ui, palette: &Palette, text: &str, width: f32, color: Co
         color,
     );
     response
-}
-
-/// A subtle hoverable row in the browser panel.
-pub fn browser_row(
-    ui: &mut Ui,
-    palette: &Palette,
-    rect: Rect,
-    label: &str,
-    selected: bool,
-) -> Response {
-    let response = ui.interact(rect, ui.id().with(("browser_row", label)), Sense::click());
-    let painter = ui.painter();
-    if selected {
-        painter.rect_filled(rect, 0.0, palette.accent.gamma_multiply(0.26));
-    } else if response.hovered() {
-        painter.rect_filled(rect, 0.0, palette.button);
-    }
-    painter.with_clip_rect(rect).text(
-        rect.left_center() + vec2(8.0, 0.0),
-        Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        palette.text,
-    );
-    response
-}
-
-pub fn field_rect(
-    ui: &mut Ui,
-    palette: &Palette,
-    rect: Rect,
-    hint: &str,
-    text: &mut String,
-) -> Response {
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(5), palette.recessed);
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(5),
-        Stroke::new(1.0_f32, palette.hairline),
-        StrokeKind::Inside,
-    );
-    let margin = Margin {
-        left: 24,
-        right: 4,
-        top: 3,
-        bottom: 3,
-    };
-    field(ui, palette, |ui| {
-        ui.put(
-            rect,
-            egui::TextEdit::singleline(text)
-                .hint_text(hint)
-                .margin(margin)
-                .desired_width(rect.width()),
-        )
-    })
 }

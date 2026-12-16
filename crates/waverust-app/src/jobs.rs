@@ -19,9 +19,7 @@ pub enum Job {
         Option<Tempo>,
         ImportTarget,
     ),
-    Preview(PathBuf, Arc<Audio>),
     Opened(PathBuf, Session, Library),
-    Scanned(PathBuf, Vec<PathBuf>),
     Detected(Option<Tempo>),
     Exported(PathBuf),
 }
