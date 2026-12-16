@@ -1,5 +1,5 @@
 use crate::{
-    app::{Studio, name},
+    app::{ClipDrag, Studio, name},
     preferences::{self, Action, Preferences},
     session::MAX_FRAMES,
     tempo::{SAMPLE_RATE, beat_frames},
@@ -201,7 +201,8 @@ impl eframe::App for Studio {
                         command = Some(Action::Analyze);
                     }
                     if ui
-                        .selectable_label(self.preferences.snap, "Snap to beat")
+                        .selectable_label(self.preferences.snap, "Snap")
+                        .on_hover_text("Snap moves to beats, clip edges or the playhead. Hold Alt to move freely.")
                         .clicked()
                     {
                         command = Some(Action::Snap);
@@ -226,6 +227,20 @@ impl eframe::App for Studio {
                                 time(to - from)
                             ))
                             .monospace(),
+                        );
+                        ui.separator();
+                    }
+                    if !self.beat_mode && self.group.len() > 1 {
+                        ui.label(format!("{} clips selected", self.group.len()));
+                        ui.separator();
+                    }
+                    if !self.beat_mode
+                        && self.range.is_none()
+                        && let Some(id) = self.selected
+                    {
+                        ui.label(
+                            RichText::new(format!("Clip start  {}", time(self.clip(id).start)))
+                                .monospace(),
                         );
                         ui.separator();
                     }
@@ -359,7 +374,8 @@ impl Studio {
                 *command = Some(Action::AddTrack);
             }
             ui.separator();
-            let move_tool = ui.selectable_label(!self.range_tool, "Move");
+            let move_tool = ui.selectable_label(!self.range_tool, "Move")
+                .on_hover_text("Shift-click to group · Alt-drag for free placement · ←/→ nudge 1 ms · Shift + ←/→ nudge 10 ms");
             let select_tool = ui.selectable_label(self.range_tool, "Select");
             if (move_tool.clicked() && self.range_tool)
                 || (select_tool.clicked() && !self.range_tool)
@@ -413,7 +429,31 @@ impl Studio {
         let max_start = (self.session.end().max(self.cursor) + visible / 2)
             .saturating_sub(visible)
             .min(MAX_FRAMES);
+        let max_start = if self.drag.is_some() {
+            max_start
+                .max(self.view_start.saturating_add(visible / 2))
+                .min(MAX_FRAMES.saturating_sub(visible))
+        } else {
+            max_start
+        };
         self.view_start = self.view_start.min(max_start);
+        if self.drag.is_some()
+            && let Some(p) = ui.input(|i| i.pointer.interact_pos())
+        {
+            let rect = ui.max_rect();
+            let left = rect.left() + HEADER;
+            let right = rect.right();
+            let amount = (visible / 55).max(1);
+            if p.x >= right - 28.0 && p.x <= right {
+                self.view_start = (self.view_start + amount).min(max_start);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+            } else if p.x <= left + 28.0 && p.x >= left {
+                self.view_start = self.view_start.saturating_sub(amount);
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(16));
+            }
+        }
         ui.add_enabled(
             max_start > 0,
             egui::Slider::new(&mut self.view_start, 0..=max_start)
@@ -529,7 +569,11 @@ impl Studio {
                 let pending = self.pending.is_some();
                 let mut selected = None;
                 let mut edit = None;
-                let mut dropped = None;
+                let mut clip_press = None;
+                let extend = ui.input(|i| i.modifiers.shift);
+                let free = ui.input(|i| i.modifiers.alt);
+                let released = ui.input(|i| i.pointer.any_released());
+                let pointer = ui.input(|i| i.pointer.interact_pos());
                 let mut range_row = None;
                 let layout = egui::Layout::top_down(egui::Align::Min);
                 for row in 0..count {
@@ -576,7 +620,11 @@ impl Studio {
                     header_ui.add_enabled_ui(!pending, |ui| {
                         ui.horizontal(|ui| {
                             if ui
-                                .selectable_label(row == self.track, format!("{:02}", row + 1))
+                                .selectable_label(
+                                    row == self.track || self.group.iter().any(|id| id.0 == row),
+                                    format!("{:02}", row + 1),
+                                )
+                                .on_hover_text("Select all clips on this track · Shift-click to add or remove a track")
                                 .clicked()
                             {
                                 selected = Some((row, None, None));
@@ -675,47 +723,9 @@ impl Studio {
                         if !shown.is_positive() {
                             continue;
                         }
-                        let active = self.selected == Some((row, index));
-                        painter.rect_filled(
-                            shown,
-                            5,
-                            tint.gamma_multiply(if active { 0.48 } else { 0.31 }),
-                        );
-                        if let Some(file) = self.audio.get(&clip.path) {
-                            let center = shown.center().y + 6.0;
-                            let wave = color(track.waveform);
-                            let mut pixel = shown.left().ceil();
-                            let start = clip.offset;
-                            let end = start + clip.length;
-                            while pixel < shown.right() {
-                                let a = (start + ((pixel - bounds.left()) / scale) as usize)
-                                    .min(end - 1);
-                                let b = (start + ((pixel + 2.0 - bounds.left()) / scale) as usize)
-                                    .clamp(a + 1, end);
-                                let height = (file.peak(a, b) * 28.0).max(0.5);
-                                painter.line_segment(
-                                    [pos2(pixel, center - height), pos2(pixel, center + height)],
-                                    Stroke::new(1.0_f32, wave),
-                                );
-                                pixel += 2.0;
-                            }
-                        }
-                        if shown.width() >= 34.0 {
-                            let label = painter.with_clip_rect(shown.shrink(2.0));
-                            label.text(
-                                shown.left_top() + vec2(7.0, 5.0),
-                                Align2::LEFT_TOP,
-                                name(&clip.path),
-                                FontId::proportional(12.0),
-                                TEXT,
-                            );
-                        }
-                        painter.rect_stroke(
-                            shown,
-                            5,
-                            Stroke::new(if active { 2.0_f32 } else { 1.0 }, tint),
-                            StrokeKind::Inside,
-                        );
+                        let active = self.selected == Some((row, index))
+                            || self.group.contains(&(row, index));
+                        self.paint_clip(&painter, bounds, lane, scale, (row, index), active, false);
 
                         if self.range_tool {
                             continue;
@@ -725,34 +735,23 @@ impl Studio {
                             ui.id().with(("clip", row, index)),
                             Sense::click_and_drag(),
                         );
-                        if (response.clicked() || response.drag_started())
+                        let response = response.on_hover_text(
+                            "Drag to move · Shift-click to group · Alt-drag for free placement",
+                        );
+                        if response.clicked()
                             && let Some(p) = response.interact_pointer_pos()
                         {
-                            selected = Some((
-                                row,
-                                Some(index),
-                                response.clicked().then(|| frame_for_x(p.x)),
-                            ));
-                            if response.drag_started() && !pending {
-                                let press_x = ui
-                                    .input(|i| i.pointer.press_origin())
-                                    .map_or(p.x, |press| press.x);
-                                self.drag = Some((row, index, press_x));
-                            }
+                            selected =
+                                Some((row, Some(index), (!extend).then(|| frame_for_x(p.x))));
                         }
-                        if response.drag_stopped()
-                            && let Some((source_row, source_index, press_x)) = self.drag.take()
-                            && (source_row, source_index) == (row, index)
-                            && let Some(p) = ui.input(|i| i.pointer.interact_pos())
-                            && lanes.contains(p)
+                        if response.drag_started()
+                            && !pending
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
                         {
-                            let target = ((p.y - lanes.top()) / ROW) as usize;
-                            let delta = (p.x - press_x) / scale;
-                            dropped = Some((
-                                (row, index),
-                                target.min(count - 1),
-                                (clip.start as f32 + delta).max(0.0) as usize,
-                            ));
+                            clip_press = Some(ClipDrag {
+                                anchor: (row, index),
+                                press_frame: frame_for_x(press.x),
+                            });
                         }
                     }
                 }
@@ -765,28 +764,57 @@ impl Studio {
                         MUTED,
                     );
                 }
-                if let Some((row, index, press_x)) = self.drag
-                    && let Some(pointer) = ui.input(|i| i.pointer.interact_pos())
-                    && lanes.contains(pointer)
-                {
-                    let clip = &self.session.tracks[row].clips[index];
-                    let value = self
-                        .snap((clip.start as f32 + (pointer.x - press_x) / scale).max(0.0) as usize)
-                        .min(MAX_FRAMES - clip.length);
-                    let top = lanes.top() + ((pointer.y - lanes.top()) / ROW).floor() * ROW;
-                    let ghost = Rect::from_min_size(
-                        pos2(x_for_frame(value), top + 8.0),
-                        vec2(clip.length as f32 * scale, ROW - 16.0),
-                    )
-                    .intersect(lanes);
-                    if ghost.is_positive() {
-                        let tint = color(self.session.tracks[row].color);
-                        painter.rect_filled(ghost, 5, tint.gamma_multiply(0.33));
-                        painter.rect_stroke(
-                            ghost,
-                            5,
-                            Stroke::new(2.0_f32, tint),
-                            StrokeKind::Inside,
+                if let Some(drag) = clip_press {
+                    if self.selected != Some(drag.anchor) && !self.group.contains(&drag.anchor) {
+                        self.pick_clips(drag.anchor.0, Some(drag.anchor.1), false);
+                    }
+                    self.range = None;
+                    self.drag = Some(drag);
+                }
+                let destination = self
+                    .drag
+                    .as_ref()
+                    .zip(pointer)
+                    .filter(|(_, p)| lanes.contains(*p))
+                    .map(|(drag, p)| {
+                        let target = ((p.y - lanes.top()) / ROW) as usize;
+                        let movement = self.plan_clip_move(
+                            drag.anchor,
+                            target.min(count - 1) as isize - drag.anchor.0 as isize,
+                            frame_for_x(p.x) as isize - drag.press_frame as isize,
+                            (self.preferences.snap && !free).then_some((8.0 / scale) as usize),
+                        );
+                        (drag.anchor, movement)
+                    });
+                if let Some((anchor, movement)) = destination {
+                    let ids = self.moving_clips();
+                    for id in ids {
+                        let clip = self.clip(id);
+                        let start = (clip.start as isize + movement.frames) as usize;
+                        let row = (id.0 as isize + movement.rows) as usize;
+                        let top = lanes.top() + row as f32 * ROW;
+                        let left = x_for_frame(start);
+                        let bounds = Rect::from_min_size(
+                            pos2(left, top + 8.0),
+                            vec2((clip.length as f32 * scale).max(4.0), ROW - 16.0),
+                        );
+                        self.paint_clip(&painter, bounds, lanes, scale, id, true, true);
+                    }
+                    if let Some(guide) = movement.guide {
+                        let x = x_for_frame(guide);
+                        painter.line_segment(
+                            [pos2(x, ruler.top()), pos2(x, lanes.bottom())],
+                            Stroke::new(1.5_f32, color(self.preferences.accent)),
+                        );
+                    }
+                    if let Some(p) = pointer {
+                        let start = (self.clip(anchor).start as isize + movement.frames) as usize;
+                        painter.text(
+                            p + vec2(10.0, -13.0),
+                            Align2::LEFT_BOTTOM,
+                            time(start),
+                            FontId::monospace(13.0),
+                            TEXT,
                         );
                     }
                 }
@@ -821,10 +849,13 @@ impl Studio {
                     painter.circle_filled(pos2(cursor_x, ruler.top() + 4.0), 3.5, cursor);
                 }
                 if let Some((row, clip, at)) = selected {
-                    self.track = row;
-                    self.selected = clip.map(|index| (row, index));
+                    if clip.is_none() && at.is_none() {
+                        if !extend { self.pick_clips(row, None, false); }
+                        self.pick_clips(row, None, true);
+                    } else {
+                        self.pick_clips(row, clip, extend);
+                    }
                     if let Some(at) = at {
-                        self.range = None;
                         self.seek(at);
                     }
                 }
@@ -835,6 +866,7 @@ impl Studio {
                 if let Some(row) = range_row {
                     self.track = row;
                     self.selected = None;
+                    self.group.clear();
                 }
                 if finish_range {
                     self.range_start = None;
@@ -842,8 +874,13 @@ impl Studio {
                         self.select_range(from, to);
                     }
                 }
-                if let Some((from, track, frame)) = dropped {
-                    self.move_clip(from, track, frame);
+                if released {
+                    self.drag = None;
+                    if let Some((anchor, movement)) = destination {
+                        self.apply_clip_move(anchor, movement);
+                    }
+                } else if !ui.input(|i| i.pointer.primary_down()) {
+                    self.drag = None;
                 }
                 if let Some((row, (name, gain, mute, solo, color, waveform))) = edit {
                     self.store_undo();
@@ -860,6 +897,65 @@ impl Studio {
                     }
                 }
             });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_clip(
+        &self,
+        painter: &egui::Painter,
+        bounds: Rect,
+        lane: Rect,
+        scale: f32,
+        id: (usize, usize),
+        active: bool,
+        moving: bool,
+    ) {
+        let shown = bounds.intersect(lane);
+        if !shown.is_positive() {
+            return;
+        }
+        let track = &self.session.tracks[id.0];
+        let tint = color(track.color);
+        let clip = self.clip(id);
+        let fill = if moving {
+            Color32::from_rgb(240, 246, 254).lerp_to_gamma(tint, 0.3)
+        } else {
+            tint.gamma_multiply(if active { 0.48 } else { 0.31 })
+        };
+        painter.rect_filled(shown, 5, fill);
+        if let Some(file) = self.audio.get(&clip.path) {
+            let center = shown.center().y + 6.0;
+            let wave = color(track.waveform);
+            let mut pixel = shown.left().ceil();
+            let start = clip.offset;
+            let end = start + clip.length;
+            while pixel < shown.right() {
+                let a = (start + ((pixel - bounds.left()) / scale) as usize).min(end - 1);
+                let b =
+                    (start + ((pixel + 1.0 - bounds.left()) / scale) as usize).clamp(a + 1, end);
+                let height = (file.peak(a, b) * 28.0).max(0.5);
+                painter.line_segment(
+                    [pos2(pixel, center - height), pos2(pixel, center + height)],
+                    Stroke::new(1.0_f32, wave),
+                );
+                pixel += 1.0;
+            }
+        }
+        if shown.width() >= 34.0 {
+            painter.with_clip_rect(shown.shrink(2.0)).text(
+                shown.left_top() + vec2(7.0, 5.0),
+                Align2::LEFT_TOP,
+                name(&clip.path),
+                FontId::proportional(12.0),
+                TEXT,
+            );
+        }
+        painter.rect_stroke(
+            shown,
+            5,
+            Stroke::new(if active { 2.0_f32 } else { 1.0 }, tint),
+            StrokeKind::Inside,
+        );
     }
 
     fn settings_panel(&mut self, ctx: &Context) {

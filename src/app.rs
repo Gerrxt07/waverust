@@ -8,6 +8,7 @@ use crate::{
 };
 use eframe::egui;
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
 };
@@ -27,6 +28,20 @@ pub enum Job {
     BeatSample(PathBuf, Arc<Audio>),
 }
 
+pub type ClipId = (usize, usize);
+
+pub struct ClipDrag {
+    pub anchor: ClipId,
+    pub press_frame: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct MoveBy {
+    pub frames: isize,
+    pub rows: isize,
+    pub guide: Option<usize>,
+}
+
 pub struct Studio {
     pub session: Session,
     pub audio: Library,
@@ -36,7 +51,8 @@ pub struct Studio {
     pub cursor: usize,
     pub zoom: f32,
     pub view_start: usize,
-    pub drag: Option<(usize, usize, f32)>,
+    pub drag: Option<ClipDrag>,
+    pub group: BTreeSet<ClipId>,
     pub samples: Vec<PathBuf>,
     pub sample: Option<PathBuf>,
     pub search: String,
@@ -67,7 +83,7 @@ impl Studio {
         let mut preferences: Preferences = storage::preferences_path()
             .and_then(|path| storage::read(&path).ok())
             .unwrap_or_default();
-        preferences.migrate_palette();
+        preferences.migrate();
         let mut studio = Self::with_preferences(preferences);
         if let Ok(icon) =
             eframe::icon_data::from_png_bytes(include_bytes!("../assets/waverust.png"))
@@ -98,6 +114,7 @@ impl Studio {
             zoom: 96.0,
             view_start: 0,
             drag: None,
+            group: BTreeSet::new(),
             samples: Vec::new(),
             sample: None,
             search: String::new(),
@@ -215,6 +232,8 @@ impl Studio {
     }
 
     pub fn store_undo(&mut self) {
+        self.group.clear();
+        self.drag = None;
         self.undo.push(self.session.clone());
         if self.undo.len() > 64 {
             self.undo.remove(0);
@@ -408,6 +427,7 @@ impl Studio {
         self.cursor = 0;
         self.view_start = 0;
         self.drag = None;
+        self.group.clear();
         self.path = None;
         self.dirty = false;
     }
@@ -433,16 +453,142 @@ impl Studio {
         clips.push(clip);
     }
 
-    pub fn move_clip(&mut self, from: (usize, usize), track: usize, frame: usize) {
-        let (row, index) = from;
-        let current = &self.session.tracks[row].clips[index];
-        let frame = self.snap(frame).min(MAX_FRAMES - current.length);
-        if row == track && frame == current.start {
+    pub fn clip(&self, (row, index): ClipId) -> &Clip {
+        &self.session.tracks[row].clips[index]
+    }
+
+    pub fn pick_clips(&mut self, row: usize, clip: Option<usize>, extend: bool) {
+        self.track = row;
+        self.range = None;
+        if !extend {
+            self.group.clear();
+            self.selected = clip.map(|index| (row, index));
             return;
         }
+        let mut ids = self.moving_clips();
+        let candidates: Vec<_> = match clip {
+            Some(index) => vec![(row, index)],
+            None => (0..self.session.tracks[row].clips.len())
+                .map(|index| (row, index))
+                .collect(),
+        };
+        let remove = candidates.iter().all(|id| ids.contains(id));
+        for id in candidates {
+            if remove {
+                ids.remove(&id);
+            } else {
+                ids.insert(id);
+            }
+        }
+        self.selected = ids
+            .iter()
+            .find(|id| id.0 == row)
+            .copied()
+            .or_else(|| ids.first().copied());
+        self.group = ids;
+    }
+
+    pub fn moving_clips(&self) -> BTreeSet<ClipId> {
+        self.group.iter().copied().chain(self.selected).collect()
+    }
+
+    pub fn plan_clip_move(
+        &self,
+        anchor: ClipId,
+        rows: isize,
+        frames: isize,
+        magnet: Option<usize>,
+    ) -> MoveBy {
+        let ids = self.moving_clips();
+        let min_row = ids.first().map_or(anchor.0, |id| id.0);
+        let max_row = ids.last().map_or(anchor.0, |id| id.0);
+        let first = ids.iter().map(|&id| self.clip(id).start).min().unwrap_or(0);
+        let last = ids
+            .iter()
+            .map(|&id| self.clip(id).end())
+            .max()
+            .unwrap_or(MAX_FRAMES);
+        let min_frames = -(first as isize);
+        let max_frames = (MAX_FRAMES - last) as isize;
+        let mut result = MoveBy {
+            rows: rows.clamp(
+                -(min_row as isize),
+                (self.session.tracks.len() - 1 - max_row) as isize,
+            ),
+            frames: frames.clamp(min_frames, max_frames),
+            guide: None,
+        };
+        if let Some(tolerance) = magnet {
+            let clip = self.clip(anchor);
+            let start = (clip.start as isize + result.frames) as usize;
+            let end = (clip.end() as isize + result.frames) as usize;
+            let beat = self.snap(start);
+            let mut best = tolerance.saturating_add(1);
+            let mut align = |target: usize, edge: usize| {
+                let distance = target.abs_diff(edge);
+                let candidate = result.frames + target as isize - edge as isize;
+                if distance < best && (min_frames..=max_frames).contains(&candidate) {
+                    best = distance;
+                    result.guide = Some(target);
+                    Some(candidate)
+                } else {
+                    None
+                }
+            };
+            let mut snapped = align(beat, start);
+            let ids = &ids;
+            for target in
+                std::iter::once(self.cursor).chain(self.session.tracks.iter().enumerate().flat_map(
+                    |(row, track)| {
+                        track
+                            .clips
+                            .iter()
+                            .enumerate()
+                            .filter(move |(index, _)| !ids.contains(&(row, *index)))
+                            .flat_map(|(_, clip)| [clip.start, clip.end()])
+                    },
+                ))
+            {
+                if let Some(candidate) = align(target, start) {
+                    snapped = Some(candidate);
+                }
+                if let Some(candidate) = align(target, end) {
+                    snapped = Some(candidate);
+                }
+            }
+            if let Some(snapped) = snapped {
+                result.frames = snapped;
+            }
+        }
+        result
+    }
+
+    pub fn apply_clip_move(&mut self, anchor: ClipId, movement: MoveBy) {
+        if movement.rows == 0 && movement.frames == 0 {
+            return;
+        }
+        let ids = self.moving_clips();
+        let mut clips = Vec::with_capacity(ids.len());
         self.store_undo();
-        let clip = self.session.tracks[row].clips.remove(index);
-        self.insert(clip, track, frame);
+        for &(row, index) in ids.iter().rev() {
+            let clip = self.session.tracks[row].clips.remove(index);
+            clips.push(((row, index), clip));
+        }
+        let mut active = None;
+        for (id, clip) in clips.into_iter().rev() {
+            let at = (clip.start as isize + movement.frames) as usize;
+            let row = (id.0 as isize + movement.rows) as usize;
+            let moved = (row, self.session.tracks[row].clips.len());
+            self.insert(clip, row, at);
+            self.group.insert(moved);
+            if id == anchor {
+                active = Some(moved);
+            }
+        }
+        self.selected = active;
+        if let Some((row, _)) = active {
+            self.track = row;
+        }
         self.update_mix();
     }
 
@@ -723,6 +869,8 @@ impl Studio {
             Action::RangeTool => self.range_tool = !self.range_tool,
             Action::ClearRange => {
                 self.range = None;
+                self.group.clear();
+                self.drag = None;
             }
             Action::Undo | Action::Redo => {
                 let (from, to) = if action == Action::Undo {
@@ -734,6 +882,8 @@ impl Studio {
                     to.push(std::mem::replace(&mut self.session, previous));
                     self.track = self.track.min(self.session.tracks.len().saturating_sub(1));
                     self.selected = None;
+                    self.group.clear();
+                    self.drag = None;
                     self.range = None;
                     self.dirty = true;
                     self.refresh_beat();
@@ -862,6 +1012,23 @@ impl Studio {
                 self.beat_mode = false;
                 self.status = "Pattern placed on new audio tracks".into();
             }
+            Action::NudgeLeft | Action::NudgeRight | Action::NudgeBack | Action::NudgeForward => {
+                if !self.beat_mode
+                    && self.range.is_none()
+                    && self.drag.is_none()
+                    && let Some(anchor) = self.selected
+                {
+                    let unit = crate::tempo::SAMPLE_RATE as isize / 1000;
+                    let delta = match action {
+                        Action::NudgeLeft => -unit,
+                        Action::NudgeRight => unit,
+                        Action::NudgeBack => -10 * unit,
+                        _ => 10 * unit,
+                    };
+                    let movement = self.plan_clip_move(anchor, 0, delta, None);
+                    self.apply_clip_move(anchor, movement);
+                }
+            }
             Action::ZoomIn => self.zoom = (self.zoom * 1.4).min(1800.0),
             Action::ZoomOut => self.zoom = (self.zoom / 1.4).max(4.0),
         }
@@ -932,5 +1099,38 @@ mod tests {
         mix.render(0, &mut intro);
         assert!(intro.iter().any(|frame| frame[0].abs() > 0.1));
         Ok(())
+    }
+    #[test]
+    fn moves_two_tracks_as_one_edit_and_preserves_sample_alignment() {
+        let ctx = egui::Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let make_clip = |start, offset, length| Clip {
+            path: PathBuf::from("sample.wav"),
+            start,
+            offset,
+            length,
+        };
+        let mut reference = Track::new("Reference".into(), 0);
+        reference.clips.push(make_clip(8_000, 0, 1000));
+        let mut first = Track::new("First".into(), 1);
+        first.clips.push(make_clip(2_000, 211, 500));
+        let mut second = Track::new("Second".into(), 2);
+        second.clips.push(make_clip(2_123, 19, 400));
+        studio.session.tracks = vec![reference, first, second];
+        studio.pick_clips(1, None, true);
+        studio.pick_clips(2, None, true);
+        let movement = studio.plan_clip_move((1, 0), 0, 5_530, Some(40));
+        assert_eq!(movement.guide, Some(8_000));
+        studio.apply_clip_move((1, 0), movement);
+        assert_eq!(studio.clip((1, 0)).end(), 8_000);
+        assert_eq!(studio.clip((2, 0)).start, 7_623);
+        assert_eq!(studio.clip((1, 0)).offset, 211);
+        assert_eq!(studio.clip((2, 0)).offset, 19);
+        studio.run(&ctx, Action::NudgeRight);
+        assert_eq!(studio.clip((2, 0)).start, 7_671);
+        studio.run(&ctx, Action::Undo);
+        studio.run(&ctx, Action::Undo);
+        assert_eq!(studio.clip((1, 0)).start, 2_000);
+        assert_eq!(studio.clip((2, 0)).start, 2_123);
     }
 }

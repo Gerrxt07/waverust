@@ -42,10 +42,14 @@ pub enum Action {
     LoadKit,
     BeatSample,
     PlaceBeat,
+    NudgeLeft,
+    NudgeRight,
+    NudgeBack,
+    NudgeForward,
 }
 
 impl Action {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 41] = [
         Self::Import,
         Self::Open,
         Self::Save,
@@ -83,6 +87,10 @@ impl Action {
         Self::LoadKit,
         Self::BeatSample,
         Self::PlaceBeat,
+        Self::NudgeLeft,
+        Self::NudgeRight,
+        Self::NudgeBack,
+        Self::NudgeForward,
     ];
 
     pub fn label(self) -> &'static str {
@@ -124,6 +132,10 @@ impl Action {
             Self::LoadKit => "Load drum kit",
             Self::BeatSample => "Add sample to pattern",
             Self::PlaceBeat => "Place pattern in editor",
+            Self::NudgeLeft => "Nudge left 1 ms",
+            Self::NudgeRight => "Nudge right 1 ms",
+            Self::NudgeBack => "Nudge left 10 ms",
+            Self::NudgeForward => "Nudge right 10 ms",
         }
     }
 
@@ -144,6 +156,11 @@ impl Action {
             Self::Cut => (Key::X, true, false),
             Self::ClearRange => (Key::Escape, false, false),
             Self::RangeTool => (Key::R, false, false),
+            Self::NudgeLeft => (Key::ArrowLeft, false, false),
+            Self::NudgeRight => (Key::ArrowRight, false, false),
+            Self::NudgeBack => (Key::ArrowLeft, false, true),
+            Self::NudgeForward => (Key::ArrowRight, false, true),
+
             Self::Paste => (Key::V, true, false),
             Self::Duplicate => (Key::D, true, false),
             Self::Undo => (Key::Z, true, false),
@@ -234,6 +251,8 @@ pub struct Preferences {
     pub grid: [u8; 3],
     pub playhead: [u8; 3],
     pub snap: bool,
+    #[serde(default)]
+    fine_move_shortcuts: bool,
 }
 
 impl Default for Preferences {
@@ -249,12 +268,28 @@ impl Default for Preferences {
             grid: [190, 201, 214],
             playhead: [190, 62, 52],
             snap: true,
+            fine_move_shortcuts: true,
         }
     }
 }
 
 impl Preferences {
-    pub fn migrate_palette(&mut self) {
+    pub fn migrate(&mut self) {
+        if !self.fine_move_shortcuts {
+            for action in [
+                Action::NudgeLeft,
+                Action::NudgeRight,
+                Action::NudgeBack,
+                Action::NudgeForward,
+            ] {
+                if let Some(binding) = action.default_binding()
+                    && !self.shortcuts.values().any(|existing| existing == &binding)
+                {
+                    self.shortcuts.entry(action).or_insert(binding);
+                }
+            }
+            self.fine_move_shortcuts = true;
+        }
         let defaults = Self::default();
         for (color, previous, next) in [
             (&mut self.accent, [105, 224, 192], defaults.accent),
