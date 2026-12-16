@@ -12,9 +12,9 @@ use eframe::egui::{
 const HEADER: f32 = 202.0;
 const ROW: f32 = 100.0;
 const RULER: f32 = 36.0;
-const PANEL: Color32 = Color32::from_rgb(25, 30, 42);
-const TEXT: Color32 = Color32::from_rgb(226, 232, 247);
-const MUTED: Color32 = Color32::from_rgb(160, 173, 195);
+const PANEL: Color32 = Color32::from_rgb(235, 239, 245);
+const TEXT: Color32 = Color32::from_rgb(31, 45, 64);
+const MUTED: Color32 = Color32::from_rgb(82, 99, 120);
 
 fn color(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
@@ -35,7 +35,7 @@ fn time(frame: usize) -> String {
 impl eframe::App for Studio {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll();
-        if self.playing || self.pending.is_some() {
+        if self.playing || self.beat_playing || self.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(32));
         }
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_discard() {
@@ -63,15 +63,17 @@ impl eframe::App for Studio {
         }
 
         let accent = color(self.preferences.accent);
-        let mut visuals = egui::Visuals::dark();
+        let mut visuals = egui::Visuals::light();
         visuals.override_text_color = Some(TEXT);
         visuals.panel_fill = PANEL;
-        visuals.window_fill = PANEL;
-        visuals.extreme_bg_color = Color32::from_rgb(16, 20, 29);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(39, 49, 65);
+        visuals.window_fill = Color32::from_rgb(249, 251, 254);
+        visuals.extreme_bg_color = Color32::WHITE;
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(221, 229, 239);
         visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(56, 70, 91);
-        visuals.selection.bg_fill = accent.gamma_multiply(0.35);
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(201, 216, 236);
+        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
+        visuals.selection.bg_fill = Color32::from_rgb(185, 210, 241);
+        visuals.selection.stroke.color = accent;
         ctx.set_visuals(visuals);
 
         egui::TopBottomPanel::top("top")
@@ -82,7 +84,16 @@ impl eframe::App for Studio {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("WaveRust").size(23.0).strong().color(accent));
+                    if let Some(logo) = &self.logo {
+                        ui.image((logo.id(), vec2(34.0, 34.0)));
+                    }
+                    ui.label(RichText::new("WaveRust").size(22.0).strong());
+                    ui.separator();
+                    let editor = ui.selectable_label(!self.beat_mode, "Editor");
+                    let beat = ui.selectable_label(self.beat_mode, "Beat Maker");
+                    if (editor.clicked() && self.beat_mode) || (beat.clicked() && !self.beat_mode) {
+                        command = Some(Action::Mode);
+                    }
                     ui.separator();
                     ui.label(
                         RichText::new(
@@ -105,9 +116,7 @@ impl eframe::App for Studio {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Import audio")
-                                        .color(Color32::from_rgb(14, 33, 33))
-                                        .strong(),
+                                    RichText::new("Import audio").color(Color32::WHITE).strong(),
                                 )
                                 .fill(accent),
                             )
@@ -128,6 +137,7 @@ impl eframe::App for Studio {
                         for action in [
                             Action::Undo,
                             Action::Redo,
+                            Action::Cut,
                             Action::Copy,
                             Action::Paste,
                             Action::Split,
@@ -135,6 +145,9 @@ impl eframe::App for Studio {
                             Action::TrimEnd,
                             Action::Duplicate,
                             Action::Delete,
+                            Action::RippleDelete,
+                            Action::Crop,
+                            Action::ClearRange,
                             Action::RemoveTrack,
                             Action::SetBeat,
                         ] {
@@ -143,7 +156,13 @@ impl eframe::App for Studio {
                     });
                     ui.separator();
                     if ui
-                        .button(if self.playing { "Pause" } else { "▶  Play" })
+                        .button(if self.playing || self.beat_playing {
+                            "Pause"
+                        } else if self.beat_mode {
+                            "▶  Loop pattern"
+                        } else {
+                            "▶  Play"
+                        })
                         .clicked()
                     {
                         command = Some(Action::Play);
@@ -151,12 +170,16 @@ impl eframe::App for Studio {
                     if ui.button("■  Stop").clicked() {
                         command = Some(Action::Stop);
                     }
-                    ui.label(
-                        RichText::new(time(self.cursor))
-                            .monospace()
-                            .size(16.0)
-                            .color(accent),
-                    );
+                    let position = if self.beat_mode {
+                        let steps = self.session.pattern.bars * crate::beat::STEPS_PER_BAR;
+                        let at = (self.beat_position as f64 / (beat_frames(self.session.bpm) / 4.0))
+                            .floor() as usize
+                            % steps;
+                        format!("Bar {} · Step {:02}", at / 16 + 1, at % 16 + 1)
+                    } else {
+                        time(self.cursor)
+                    };
+                    ui.label(RichText::new(position).monospace().size(16.0).color(accent));
                     ui.separator();
                     let mut bpm = self.session.bpm;
                     if ui
@@ -172,8 +195,9 @@ impl eframe::App for Studio {
                     {
                         self.store_undo();
                         self.session.bpm = bpm;
+                        self.restart_beat();
                     }
-                    if ui.button("Detect tempo").clicked() {
+                    if !self.beat_mode && ui.button("Detect tempo").clicked() {
                         command = Some(Action::Analyze);
                     }
                     if ui
@@ -193,6 +217,18 @@ impl eframe::App for Studio {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    if let Some((from, to)) = self.range.filter(|_| !self.beat_mode) {
+                        ui.label(
+                            RichText::new(format!(
+                                "Selection  {} – {}  ·  {}",
+                                time(from),
+                                time(to),
+                                time(to - from)
+                            ))
+                            .monospace(),
+                        );
+                        ui.separator();
+                    }
                     if self.pending.is_some() {
                         ui.spinner();
                     }
@@ -216,7 +252,13 @@ impl eframe::App for Studio {
                     .fill(color(self.preferences.background))
                     .inner_margin(egui::Margin::same(10)),
             )
-            .show(ctx, |ui| self.arrangement(ui, &mut command));
+            .show(ctx, |ui| {
+                if self.beat_mode {
+                    self.beat_maker(ui, &mut command);
+                } else {
+                    self.arrangement(ui, &mut command);
+                }
+            });
 
         if self.settings {
             self.settings_panel(ctx);
@@ -254,11 +296,19 @@ impl Studio {
             if ui
                 .add_enabled(
                     self.sample.is_some(),
-                    egui::Button::new("Insert at playhead"),
+                    egui::Button::new(if self.beat_mode {
+                        "Add to pattern"
+                    } else {
+                        "Insert at playhead"
+                    }),
                 )
                 .clicked()
             {
-                *command = Some(Action::Insert);
+                *command = Some(if self.beat_mode {
+                    Action::BeatSample
+                } else {
+                    Action::Insert
+                });
             }
         });
         ui.separator();
@@ -292,7 +342,11 @@ impl Studio {
                     self.sample = Some((*path).clone());
                 }
                 if response.double_clicked() {
-                    *command = Some(Action::Insert);
+                    *command = Some(if self.beat_mode {
+                        Action::BeatSample
+                    } else {
+                        Action::Insert
+                    });
                 }
             }
         });
@@ -303,6 +357,39 @@ impl Studio {
             ui.heading("Arrangement");
             if ui.button("+ Track").clicked() {
                 *command = Some(Action::AddTrack);
+            }
+            ui.separator();
+            let move_tool = ui.selectable_label(!self.range_tool, "Move");
+            let select_tool = ui.selectable_label(self.range_tool, "Select");
+            if (move_tool.clicked() && self.range_tool)
+                || (select_tool.clicked() && !self.range_tool)
+            {
+                *command = Some(Action::RangeTool);
+            }
+            ui.separator();
+            for (label, action, enabled) in [
+                (
+                    "Cut",
+                    Action::Cut,
+                    self.selected.is_some() || self.range.is_some(),
+                ),
+                (
+                    "Copy",
+                    Action::Copy,
+                    self.selected.is_some() || self.range.is_some(),
+                ),
+                ("Paste", Action::Paste, true),
+                ("Split", Action::Split, self.selected.is_some()),
+                ("Keep range", Action::Crop, self.range.is_some()),
+                ("Ripple delete", Action::RippleDelete, self.range.is_some()),
+            ] {
+                if ui
+                    .add_enabled(enabled, egui::Button::new(label))
+                    .on_hover_text(action.label())
+                    .clicked()
+                {
+                    *command = Some(action);
+                }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("+").on_hover_text("Zoom in").clicked() {
@@ -364,7 +451,14 @@ impl Studio {
                 };
                 let cursor_x = pos(self.cursor);
                 let grid_color = color(self.preferences.grid);
-                painter.rect_filled(ruler, 5, PANEL);
+                painter.rect_filled(ruler, 3, PANEL);
+                ui.painter().text(
+                    pos2(rect.left() + 8.0, ruler.center().y),
+                    Align2::LEFT_CENTER,
+                    "Tracks",
+                    FontId::proportional(13.0),
+                    TEXT,
+                );
                 let beat = beat_frames(self.session.bpm);
                 let step = if beat * f64::from(scale) < 10.0 { 4 } else { 1 };
                 let stride = step as f64 * beat;
@@ -388,8 +482,8 @@ impl Studio {
                     );
                     if bar && stride * f64::from(scale) >= 16.0 {
                         painter.text(
-                            pos2(bx + 5.0, ruler.center().y),
-                            Align2::LEFT_CENTER,
+                            pos2(bx + 5.0, ruler.top() + 3.0),
+                            Align2::LEFT_TOP,
                             if index < 0 {
                                 "·".into()
                             } else {
@@ -398,19 +492,45 @@ impl Studio {
                             FontId::monospace(11.0),
                             MUTED,
                         );
+                        if 4.0 * beat * f64::from(scale) >= 55.0 {
+                            let at = (anchor + index as f64 * stride).max(0.0) as usize;
+                            painter.text(
+                                pos2(bx + 5.0, ruler.bottom() - 3.0),
+                                Align2::LEFT_BOTTOM,
+                                time(at),
+                                FontId::monospace(10.0),
+                                MUTED,
+                            );
+                        }
                     }
                 }
 
-                let ruler_response =
-                    ui.interact(ruler, ui.id().with("ruler"), Sense::click_and_drag());
+                let ruler_response = ui
+                    .interact(ruler, ui.id().with("ruler"), Sense::click_and_drag())
+                    .on_hover_text(
+                        "Click to seek. Drag to select a time range on the active track.",
+                    );
+                if ruler_response.drag_started()
+                    && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                {
+                    self.range_start = Some(frame(press.x));
+                }
+                let mut drag_range = if ruler_response.dragged() || ruler_response.drag_stopped() {
+                    self.range_start
+                        .zip(ui.input(|i| i.pointer.interact_pos()).map(|p| frame(p.x)))
+                } else {
+                    None
+                };
                 let seek = ruler_response
                     .interact_pointer_pos()
-                    .filter(|_| ruler_response.clicked() || ruler_response.drag_stopped())
+                    .filter(|_| ruler_response.clicked())
                     .map(|p| frame(p.x));
+                let mut finish_range = ruler_response.drag_stopped();
                 let pending = self.pending.is_some();
                 let mut selected = None;
                 let mut edit = None;
                 let mut dropped = None;
+                let mut range_row = None;
                 let layout = egui::Layout::top_down(egui::Align::Min);
                 for row in 0..count {
                     let y = lanes.top() + row as f32 * ROW;
@@ -512,12 +632,35 @@ impl Studio {
                         [lane.left_bottom(), lane.right_bottom()],
                         Stroke::new(1.0_f32, grid_color),
                     );
-                    let lane_response =
-                        ui.interact(lane, ui.id().with(("lane", row)), Sense::click());
+                    let lane_response = ui.interact(
+                        lane,
+                        ui.id().with(("lane", row)),
+                        if self.range_tool {
+                            Sense::click_and_drag()
+                        } else {
+                            Sense::click()
+                        },
+                    );
                     if lane_response.clicked()
                         && let Some(p) = lane_response.interact_pointer_pos()
                     {
                         selected = Some((row, None, Some(frame_for_x(p.x))));
+                    }
+                    if self.range_tool {
+                        if lane_response.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            self.range_start = Some(frame_for_x(press.x));
+                            range_row = Some(row);
+                        }
+                        if lane_response.dragged() || lane_response.drag_stopped() {
+                            range_row = Some(row);
+                            drag_range = self.range_start.zip(
+                                ui.input(|i| i.pointer.interact_pos())
+                                    .map(|p| frame_for_x(p.x)),
+                            );
+                            finish_range |= lane_response.drag_stopped();
+                        }
                     }
 
                     for (index, clip) in track.clips.iter().enumerate() {
@@ -557,14 +700,16 @@ impl Studio {
                                 pixel += 2.0;
                             }
                         }
-                        let label = painter.with_clip_rect(shown);
-                        label.text(
-                            shown.left_top() + vec2(7.0, 5.0),
-                            Align2::LEFT_TOP,
-                            name(&clip.path),
-                            FontId::proportional(12.0),
-                            TEXT,
-                        );
+                        if shown.width() >= 34.0 {
+                            let label = painter.with_clip_rect(shown.shrink(2.0));
+                            label.text(
+                                shown.left_top() + vec2(7.0, 5.0),
+                                Align2::LEFT_TOP,
+                                name(&clip.path),
+                                FontId::proportional(12.0),
+                                TEXT,
+                            );
+                        }
                         painter.rect_stroke(
                             shown,
                             5,
@@ -572,6 +717,9 @@ impl Studio {
                             StrokeKind::Inside,
                         );
 
+                        if self.range_tool {
+                            continue;
+                        }
                         let response = ui.interact(
                             shown,
                             ui.id().with(("clip", row, index)),
@@ -642,6 +790,28 @@ impl Studio {
                         );
                     }
                 }
+                if let Some((a, b)) = drag_range.or(self.range) {
+                    let left = x_for_frame(a.min(b));
+                    let right = x_for_frame(a.max(b));
+                    let shade = Color32::from_rgba_unmultiplied(44, 99, 168, 51);
+                    let top = lanes.top() + range_row.unwrap_or(self.track) as f32 * ROW;
+                    for (y, bottom) in [
+                        (ruler.top(), ruler.bottom()),
+                        (top, (top + ROW).min(lanes.bottom())),
+                    ] {
+                        let selection =
+                            Rect::from_min_max(pos2(left, y), pos2(right, bottom)).intersect(grid);
+                        if selection.is_positive() {
+                            painter.rect_filled(selection, 0, shade);
+                            painter.rect_stroke(
+                                selection,
+                                0,
+                                Stroke::new(1.0_f32, color(self.preferences.accent)),
+                                StrokeKind::Inside,
+                            );
+                        }
+                    }
+                }
                 if (grid.left()..=grid.right()).contains(&cursor_x) {
                     let cursor = color(self.preferences.playhead);
                     painter.line_segment(
@@ -654,11 +824,23 @@ impl Studio {
                     self.track = row;
                     self.selected = clip.map(|index| (row, index));
                     if let Some(at) = at {
+                        self.range = None;
                         self.seek(at);
                     }
                 }
                 if let Some(at) = seek {
+                    self.range = None;
                     self.seek(at);
+                }
+                if let Some(row) = range_row {
+                    self.track = row;
+                    self.selected = None;
+                }
+                if finish_range {
+                    self.range_start = None;
+                    if let Some((from, to)) = drag_range {
+                        self.select_range(from, to);
+                    }
                 }
                 if let Some((from, track, frame)) = dropped {
                     self.move_clip(from, track, frame);
@@ -684,7 +866,17 @@ impl Studio {
         let mut open = self.settings;
         let mut changed = false;
         egui::Window::new("Settings").open(&mut open).default_width(420.0).show(ctx, |ui| {
-            ui.heading("Appearance");
+            ui.horizontal(|ui| {
+                ui.heading("Appearance");
+                if ui.small_button("Reset colors").clicked() {
+                    let defaults = Preferences::default();
+                    self.preferences.accent = defaults.accent;
+                    self.preferences.background = defaults.background;
+                    self.preferences.grid = defaults.grid;
+                    self.preferences.playhead = defaults.playhead;
+                    changed = true;
+                }
+            });
             egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
                 for (label, value) in [
                     ("Accent", &mut self.preferences.accent), ("Timeline", &mut self.preferences.background),
@@ -756,6 +948,26 @@ mod tests {
             length,
         });
         studio.session.tracks = vec![track, Track::new("Drums".into(), 1)];
+        drag(&ctx, &mut studio, pos2(300.0, 140.0), pos2(396.0, 240.0));
+        assert!(studio.session.tracks[0].clips.is_empty());
+        assert_eq!(
+            studio.session.tracks[1].clips[0].start,
+            SAMPLE_RATE as usize
+        );
+    }
+    #[test]
+    fn selection_tool_draws_a_range_on_the_target_track() {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        studio.session.tracks = vec![Track::new("One".into(), 0), Track::new("Two".into(), 1)];
+        studio.range_tool = true;
+        drag(&ctx, &mut studio, pos2(300.0, 240.0), pos2(396.0, 240.0));
+        assert_eq!(studio.track, 1);
+        let (from, to) = studio.range.unwrap();
+        assert_eq!(to - from, SAMPLE_RATE as usize);
+    }
+
+    fn drag(ctx: &Context, studio: &mut Studio, start: egui::Pos2, end: egui::Pos2) {
         let mut frame = |events| {
             let _ = ctx.run(
                 egui::RawInput {
@@ -768,8 +980,6 @@ mod tests {
                 },
             );
         };
-        let start = pos2(300.0, 140.0);
-        let end = pos2(396.0, 240.0);
         let button = |pos, pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -781,10 +991,5 @@ mod tests {
         frame(vec![button(start, true)]);
         frame(vec![egui::Event::PointerMoved(end)]);
         frame(vec![button(end, false)]);
-        assert!(studio.session.tracks[0].clips.is_empty());
-        assert_eq!(
-            studio.session.tracks[1].clips[0].start,
-            SAMPLE_RATE as usize
-        );
     }
 }

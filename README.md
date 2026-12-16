@@ -1,5 +1,7 @@
 # WaveRust
 
+![WaveRust logo](assets/waverust.png)
+
 WaveRust is a native Rust editor for arranging original songs and local samples. It supports Apple Silicon macOS and 64-bit Windows.
 
 ## Make a remix
@@ -9,6 +11,14 @@ WaveRust is a native Rust editor for arranging original songs and local samples.
 3. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, change BPM and use **Edit › Set beat at playhead**.
 4. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
 5. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
+
+Use **Move** to drag clips. Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. A split or trim uses the playhead.
+
+## Make a beat
+
+Open **Beat Maker** and load the built-in kick, snare and hat kit or add samples from the library. Each row is a drum lane and each square is a sixteenth note. Use up to four bars, set per-lane gain and mute, and listen with **Loop pattern**.
+
+Set the number of repetitions and choose **Place at editor playhead** to create ordinary audio tracks in the editor. The original pattern stays editable. To hear the new version in the arrangement, place it again. Saving the project keeps both the pattern and the placed clips.
 
 Use **Settings** to recolor the timeline and grid or change, clear and reset shortcut bindings. Set track and waveform colors in each track header.
 

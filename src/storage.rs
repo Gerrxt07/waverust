@@ -29,16 +29,26 @@ pub fn open(path: &Path) -> Result<(Session, Library)> {
     }
     let mut files = Library::new();
     let mut remaining = audio::MAX_PROJECT_AUDIO;
-    for clip in session.tracks.iter().flat_map(|t| &t.clips) {
-        if !files.contains_key(&clip.path) {
-            if !clip.path.is_absolute() {
+    let sources = session
+        .tracks
+        .iter()
+        .flat_map(|t| t.clips.iter().map(|clip| &clip.path))
+        .chain(session.pattern.lanes.iter().map(|lane| &lane.sample));
+    for path in sources {
+        if files.contains_key(path) {
+            continue;
+        }
+        let file = if let Some(built_in) = crate::beat::built_in(path) {
+            built_in
+        } else {
+            if !path.is_absolute() {
                 return Err("Project needs absolute audio paths".into());
             }
-            let file = audio::decode(&clip.path, remaining)
-                .map_err(|error| format!("{}: {error}", clip.path.display()))?;
-            remaining -= file.frames.len();
-            files.insert(clip.path.clone(), Arc::new(file));
-        }
+            audio::decode(path, remaining)
+                .map_err(|error| format!("{}: {error}", path.display()))?
+        };
+        remaining = remaining.saturating_sub(file.frames.len());
+        files.insert(path.clone(), Arc::new(file));
     }
     if !session.validate(&files) {
         return Err("Project contains invalid clip ranges or track settings".into());

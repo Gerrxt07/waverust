@@ -33,10 +33,19 @@ pub enum Action {
     Preview,
     ZoomIn,
     ZoomOut,
+    Cut,
+    Crop,
+    RippleDelete,
+    ClearRange,
+    RangeTool,
+    Mode,
+    LoadKit,
+    BeatSample,
+    PlaceBeat,
 }
 
 impl Action {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 37] = [
         Self::Import,
         Self::Open,
         Self::Save,
@@ -65,6 +74,15 @@ impl Action {
         Self::Preview,
         Self::ZoomIn,
         Self::ZoomOut,
+        Self::Cut,
+        Self::Crop,
+        Self::RippleDelete,
+        Self::ClearRange,
+        Self::RangeTool,
+        Self::Mode,
+        Self::LoadKit,
+        Self::BeatSample,
+        Self::PlaceBeat,
     ];
 
     pub fn label(self) -> &'static str {
@@ -97,6 +115,15 @@ impl Action {
             Self::Preview => "Preview selected sample",
             Self::ZoomIn => "Zoom in",
             Self::ZoomOut => "Zoom out",
+            Self::Cut => "Cut selection",
+            Self::Crop => "Keep selected range",
+            Self::RippleDelete => "Ripple delete range",
+            Self::ClearRange => "Clear time selection",
+            Self::RangeTool => "Switch Move / Select tool",
+            Self::Mode => "Switch Editor / Beat Maker",
+            Self::LoadKit => "Load drum kit",
+            Self::BeatSample => "Add sample to pattern",
+            Self::PlaceBeat => "Place pattern in editor",
         }
     }
 
@@ -114,6 +141,9 @@ impl Action {
             Self::Split => (Key::S, false, false),
             Self::Delete => (Key::Delete, false, false),
             Self::Copy => (Key::C, true, false),
+            Self::Cut => (Key::X, true, false),
+            Self::ClearRange => (Key::Escape, false, false),
+            Self::RangeTool => (Key::R, false, false),
             Self::Paste => (Key::V, true, false),
             Self::Duplicate => (Key::D, true, false),
             Self::Undo => (Key::Z, true, false),
@@ -214,11 +244,27 @@ impl Default for Preferences {
                 .filter_map(|a| Some((a, a.default_binding()?)))
                 .collect(),
             folder: None,
-            accent: [105, 224, 192],
-            background: [21, 25, 34],
-            grid: [49, 59, 76],
-            playhead: [130, 247, 215],
+            accent: [50, 94, 151],
+            background: [247, 249, 252],
+            grid: [190, 201, 214],
+            playhead: [190, 62, 52],
             snap: true,
+        }
+    }
+}
+
+impl Preferences {
+    pub fn migrate_palette(&mut self) {
+        let defaults = Self::default();
+        for (color, previous, next) in [
+            (&mut self.accent, [105, 224, 192], defaults.accent),
+            (&mut self.background, [21, 25, 34], defaults.background),
+            (&mut self.grid, [49, 59, 76], defaults.grid),
+            (&mut self.playhead, [130, 247, 215], defaults.playhead),
+        ] {
+            if *color == previous {
+                *color = next;
+            }
         }
     }
 }

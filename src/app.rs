@@ -1,5 +1,6 @@
 use crate::{
     audio::{self, Output, Result},
+    beat::{self, Lane, Pattern},
     preferences::{Action, Binding, Preferences},
     session::{Audio, Clip, Library, MAX_FRAMES, Mix, Session, Track},
     storage,
@@ -23,6 +24,7 @@ pub enum Job {
     Scanned(PathBuf, Vec<PathBuf>),
     Detected(Option<Tempo>),
     Exported(PathBuf),
+    BeatSample(PathBuf, Arc<Audio>),
 }
 
 pub struct Studio {
@@ -44,20 +46,41 @@ pub struct Studio {
     pub path: Option<PathBuf>,
     pub playing: bool,
     pub dirty: bool,
+    pub beat_mode: bool,
+    pub beat_playing: bool,
+    pub beat_repeats: usize,
+    pub beat_position: usize,
+    pub range: Option<(usize, usize)>,
+    pub range_start: Option<usize>,
+    pub range_tool: bool,
+    pub logo: Option<egui::TextureHandle>,
     pub pending: Option<mpsc::Receiver<Result<Job>>>,
     output: Option<Output>,
     playback_start: usize,
     undo: Vec<Session>,
     redo: Vec<Session>,
-    clipboard: Option<Clip>,
+    clipboard: Vec<Clip>,
 }
 
 impl Studio {
     pub fn new(ctx: &egui::Context) -> Self {
-        let preferences: Preferences = storage::preferences_path()
+        let mut preferences: Preferences = storage::preferences_path()
             .and_then(|path| storage::read(&path).ok())
             .unwrap_or_default();
+        preferences.migrate_palette();
         let mut studio = Self::with_preferences(preferences);
+        if let Ok(icon) =
+            eframe::icon_data::from_png_bytes(include_bytes!("../assets/waverust.png"))
+        {
+            studio.logo = Some(ctx.load_texture(
+                "WaveRust",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                egui::TextureOptions::LINEAR,
+            ));
+        }
         if let Some(folder) = studio.preferences.folder.clone() {
             studio.scan(ctx, folder);
         }
@@ -84,12 +107,20 @@ impl Studio {
             path: None,
             playing: false,
             dirty: false,
+            beat_mode: false,
+            beat_playing: false,
+            beat_repeats: 1,
+            beat_position: 0,
+            range: None,
+            range_start: None,
+            range_tool: false,
+            logo: None,
             pending: None,
             output: None,
             playback_start: 0,
             undo: Vec::new(),
             redo: Vec::new(),
-            clipboard: None,
+            clipboard: Vec::new(),
         }
     }
 
@@ -209,6 +240,9 @@ impl Studio {
     }
 
     pub fn poll(&mut self) {
+        if self.beat_playing {
+            self.beat_position = self.output.as_ref().and_then(Output::position).unwrap_or(0);
+        }
         if self.playing {
             if let Some(position) = self.output.as_ref().and_then(Output::position) {
                 self.cursor = (self.playback_start + position).min(self.session.end());
@@ -257,6 +291,7 @@ impl Studio {
                 }
             }
             Ok(Job::Preview(path, file)) => {
+                self.status = format!("Previewing {}", name(&path));
                 let mut track = Track::new(name(&path), 0);
                 track.clips.push(Clip {
                     path: path.clone(),
@@ -297,6 +332,17 @@ impl Studio {
                 }
                 self.set_tempo(guess);
             }
+            Ok(Job::BeatSample(path, file)) => {
+                self.store_undo();
+                self.audio.insert(path.clone(), file);
+                self.session.pattern.lanes.push(Lane {
+                    sample: path,
+                    gain: 0.8,
+                    mute: false,
+                    steps: 0,
+                });
+                self.status = "Sample added to pattern".into();
+            }
             Ok(Job::Exported(path)) => self.status = format!("Exported {}", name(&path)),
         }
     }
@@ -323,7 +369,7 @@ impl Studio {
         let start = self.cursor;
         let mix = Mix::new(&self.session, &self.audio);
         if let Some(output) = self.output() {
-            output.play(mix, start);
+            output.play(mix, start, false);
             self.playback_start = start;
             self.playing = true;
         }
@@ -331,6 +377,8 @@ impl Studio {
 
     fn pause(&mut self) {
         self.playing = false;
+        self.beat_playing = false;
+        self.beat_position = 0;
         if let Some(output) = &mut self.output {
             output.stop();
         }
@@ -353,7 +401,9 @@ impl Studio {
         self.undo.clear();
         self.redo.clear();
         self.selected = None;
-        self.clipboard = None;
+        self.clipboard.clear();
+        self.range = None;
+        self.range_start = None;
         self.track = 0;
         self.cursor = 0;
         self.view_start = 0;
@@ -399,6 +449,116 @@ impl Studio {
     pub fn seek(&mut self, frame: usize) {
         self.cursor = frame;
         self.update_mix();
+    }
+
+    pub fn select_range(&mut self, a: usize, b: usize) {
+        self.range = (a != b).then_some((a.min(b), a.max(b)));
+        self.seek(a.min(b));
+    }
+
+    pub fn refresh_beat(&mut self) {
+        if self.beat_playing
+            && let Some(output) = &self.output
+        {
+            output.update_loop(self.session.pattern.audition(&self.audio, self.session.bpm));
+        }
+    }
+
+    pub fn restart_beat(&mut self) {
+        if self.beat_playing {
+            self.start_beat();
+        }
+    }
+
+    fn start_beat(&mut self) {
+        let mask = u64::MAX >> (64 - self.session.pattern.bars * beat::STEPS_PER_BAR);
+        if self
+            .session
+            .pattern
+            .lanes
+            .iter()
+            .all(|lane| lane.steps & mask == 0 || lane.mute)
+        {
+            self.pause();
+            self.status = "Enable a step to play the pattern".into();
+            return;
+        }
+        let mix = self.session.pattern.audition(&self.audio, self.session.bpm);
+        if let Some(output) = self.output() {
+            output.play(mix, 0, true);
+            self.beat_playing = true;
+        }
+    }
+
+    fn selected_clips(&self) -> Vec<Clip> {
+        if let Some((from, to)) = self.range {
+            return self
+                .session
+                .tracks
+                .get(self.track)
+                .into_iter()
+                .flat_map(|t| &t.clips)
+                .filter_map(|clip| clip.slice(from, to))
+                .map(|mut clip| {
+                    clip.start -= from;
+                    clip
+                })
+                .collect();
+        }
+        self.selected
+            .into_iter()
+            .map(|(track, index)| {
+                let mut clip = self.session.tracks[track].clips[index].clone();
+                clip.start = 0;
+                clip
+            })
+            .collect()
+    }
+
+    fn paste_clips(&mut self, clips: Vec<Clip>, start: usize) {
+        if clips.is_empty() || clips.iter().any(|clip| start + clip.end() > MAX_FRAMES) {
+            return;
+        }
+        self.store_undo();
+        self.range = None;
+        for clip in clips {
+            let at = start + clip.start;
+            self.insert(clip, self.track, at);
+        }
+        self.update_mix();
+    }
+
+    fn remove_selection(&mut self, action: Action) {
+        if let Some((from, to)) = self.range {
+            let Some(track) = self.session.tracks.get(self.track) else {
+                return;
+            };
+            let mut clips = Vec::new();
+            for clip in &track.clips {
+                if action == Action::Crop {
+                    clips.extend(clip.slice(from, to));
+                } else {
+                    clips.extend(clip.slice(0, from));
+                    clips.extend(clip.slice(to, MAX_FRAMES).map(|mut tail| {
+                        if action == Action::RippleDelete {
+                            tail.start -= to - from;
+                        }
+                        tail
+                    }));
+                }
+            }
+            self.store_undo();
+            self.session.tracks[self.track].clips = clips;
+            self.selected = None;
+            self.range = None;
+            self.update_mix();
+        } else if matches!(action, Action::Delete | Action::Cut)
+            && let Some((t, i)) = self.selected.take()
+        {
+            self.store_undo();
+            self.session.tracks[t].clips.remove(i);
+            self.update_mix();
+        }
     }
 
     fn is_audio_path(&self, path: &Path) -> bool {
@@ -494,8 +654,10 @@ impl Studio {
                 }
             }
             Action::Play => {
-                if self.playing {
+                if self.playing || self.beat_playing {
                     self.pause();
+                } else if self.beat_mode {
+                    self.start_beat();
                 } else {
                     self.start();
                 }
@@ -517,6 +679,7 @@ impl Studio {
                 if self.track < self.session.tracks.len() {
                     self.store_undo();
                     self.session.tracks.remove(self.track);
+                    self.range = None;
                     self.track = self.track.min(self.session.tracks.len().saturating_sub(1));
                     self.selected = None;
                     self.update_mix();
@@ -541,35 +704,25 @@ impl Studio {
                     }
                 }
             }
-            Action::Delete => {
-                if let Some((t, i)) = self.selected.take() {
-                    self.store_undo();
-                    self.session.tracks[t].clips.remove(i);
-                    self.update_mix();
+            Action::Delete | Action::Cut | Action::Crop | Action::RippleDelete => {
+                if action == Action::Cut {
+                    self.clipboard = self.selected_clips();
                 }
+                self.remove_selection(action);
             }
-            Action::Copy => {
-                if let Some((t, i)) = self.selected {
-                    self.clipboard = Some(self.session.tracks[t].clips[i].clone());
-                }
-            }
-            Action::Paste => {
-                if let Some(clip) = self.clipboard.clone() {
-                    self.store_undo();
-                    self.insert(clip, self.track, self.snap(self.cursor));
-                    self.update_mix();
-                }
-            }
+            Action::Copy => self.clipboard = self.selected_clips(),
+            Action::Paste => self.paste_clips(self.clipboard.clone(), self.snap(self.cursor)),
             Action::Duplicate => {
-                if let Some((t, i)) = self.selected {
-                    let clip = self.session.tracks[t].clips[i].clone();
-                    let start = clip.end();
-                    if start + clip.length <= MAX_FRAMES {
-                        self.store_undo();
-                        self.insert(clip, t, start);
-                        self.update_mix();
-                    }
+                if let Some(end) = self.range.map(|(_, end)| end).or_else(|| {
+                    self.selected
+                        .map(|(t, i)| self.session.tracks[t].clips[i].end())
+                }) {
+                    self.paste_clips(self.selected_clips(), end);
                 }
+            }
+            Action::RangeTool => self.range_tool = !self.range_tool,
+            Action::ClearRange => {
+                self.range = None;
             }
             Action::Undo | Action::Redo => {
                 let (from, to) = if action == Action::Undo {
@@ -581,7 +734,9 @@ impl Studio {
                     to.push(std::mem::replace(&mut self.session, previous));
                     self.track = self.track.min(self.session.tracks.len().saturating_sub(1));
                     self.selected = None;
+                    self.range = None;
                     self.dirty = true;
+                    self.refresh_beat();
                     self.update_mix();
                 }
             }
@@ -622,6 +777,11 @@ impl Studio {
                     self.scan(ctx, folder);
                 }
             }
+            Action::Insert if self.beat_mode => {
+                if self.sample.is_some() {
+                    self.run(ctx, Action::BeatSample);
+                }
+            }
             Action::Insert => {
                 if let Some(path) = self.sample.clone() {
                     self.import(ctx, vec![path], Some((self.track, self.snap(self.cursor))));
@@ -639,6 +799,69 @@ impl Studio {
                     });
                 }
             }
+            Action::Mode => {
+                self.pause();
+                self.beat_mode = !self.beat_mode;
+            }
+            Action::LoadKit => {
+                if !self.session.pattern.lanes.is_empty() {
+                    self.status = "Remove the current pattern lanes before loading the kit".into();
+                    return;
+                }
+                let lanes = Pattern::kit();
+                self.store_undo();
+                for lane in &lanes {
+                    if let Some(sound) = beat::built_in(&lane.sample) {
+                        self.audio.insert(lane.sample.clone(), Arc::new(sound));
+                    }
+                }
+                self.session.pattern = Pattern { bars: 1, lanes };
+            }
+            Action::BeatSample => {
+                if self.session.pattern.lanes.len() == beat::MAX_LANES {
+                    return;
+                }
+                let chosen = self.sample.clone().or_else(|| {
+                    rfd::FileDialog::new()
+                        .add_filter("Audio", audio::EXTENSIONS)
+                        .pick_file()
+                });
+                if let Some(path) = chosen {
+                    let cached = self.audio.get(&path).cloned();
+                    let remaining = audio::MAX_PROJECT_AUDIO
+                        .saturating_sub(self.audio.values().map(|a| a.frames.len()).sum());
+                    self.job(ctx, "Reading drum sample…", move || {
+                        let file = match cached {
+                            Some(file) => file,
+                            None => Arc::new(audio::decode(&path, remaining)?),
+                        };
+                        Ok(Job::BeatSample(path, file))
+                    });
+                }
+            }
+            Action::PlaceBeat => {
+                let start = self.snap(self.cursor);
+                let tracks = self.session.pattern.tracks(
+                    &self.audio,
+                    self.session.bpm,
+                    start,
+                    self.beat_repeats,
+                );
+                if tracks.is_empty() {
+                    self.status = "Enable steps before placing the pattern".into();
+                    return;
+                }
+                self.pause();
+                self.store_undo();
+                self.track = self.session.tracks.len();
+                self.session.tracks.extend(tracks);
+                self.selected = Some((self.track, 0));
+                self.range = None;
+                self.view_start =
+                    start.saturating_sub(tempo::beat_frames(self.session.bpm) as usize);
+                self.beat_mode = false;
+                self.status = "Pattern placed on new audio tracks".into();
+            }
             Action::ZoomIn => self.zoom = (self.zoom * 1.4).min(1800.0),
             Action::ZoomOut => self.zoom = (self.zoom / 1.4).max(4.0),
         }
@@ -650,4 +873,64 @@ pub fn name(path: &Path) -> String {
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
         .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copying_and_ripple_deleting_a_range_preserve_source_offsets() {
+        let ctx = egui::Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let mut track = Track::new("Take".into(), 0);
+        track.clips.push(Clip {
+            path: PathBuf::from("take.wav"),
+            start: 20,
+            offset: 100,
+            length: 60,
+        });
+        studio.session.tracks.push(track);
+        studio.select_range(30, 50);
+        studio.run(&ctx, Action::Copy);
+        assert_eq!(
+            (
+                studio.clipboard[0].start,
+                studio.clipboard[0].offset,
+                studio.clipboard[0].length
+            ),
+            (0, 110, 20)
+        );
+        studio.run(&ctx, Action::RippleDelete);
+        let clips = &studio.session.tracks[0].clips;
+        assert_eq!(
+            (clips[0].start, clips[0].offset, clips[0].length),
+            (20, 100, 10)
+        );
+        assert_eq!(
+            (clips[1].start, clips[1].offset, clips[1].length),
+            (30, 130, 30)
+        );
+        studio.run(&ctx, Action::Undo);
+        assert_eq!(studio.session.tracks[0].clips[0].length, 60);
+    }
+
+    #[test]
+    fn kit_round_trips_as_editable_pattern_and_audio_tracks() -> Result<()> {
+        let ctx = egui::Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        studio.run(&ctx, Action::LoadKit);
+        studio.run(&ctx, Action::PlaceBeat);
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("beat.wave");
+        storage::save(&path, &studio.session)?;
+        let (reopened, audio) = storage::open(&path)?;
+        assert_eq!(reopened.pattern.lanes.len(), 3);
+        assert_eq!(reopened.tracks.len(), 3);
+        let mix = Mix::new(&reopened, &audio);
+        let mut intro = [[0.0; 2]; 512];
+        mix.render(0, &mut intro);
+        assert!(intro.iter().any(|frame| frame[0].abs() > 0.1));
+        Ok(())
+    }
 }

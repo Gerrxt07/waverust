@@ -7,11 +7,11 @@ use std::sync::Arc;
 pub const MAX_FRAMES: usize = SAMPLE_RATE as usize * 60 * 30;
 pub const PEAK_BLOCK: usize = 256;
 pub const COLORS: [[u8; 3]; 5] = [
-    [116, 145, 255],
-    [45, 205, 176],
-    [249, 149, 103],
-    [220, 125, 214],
-    [231, 197, 104],
+    [92, 130, 195],
+    [83, 158, 145],
+    [195, 137, 108],
+    [164, 129, 175],
+    [190, 163, 99],
 ];
 
 pub struct Audio {
@@ -62,6 +62,17 @@ impl Clip {
         self.start + self.length
     }
 
+    pub fn slice(&self, from: usize, to: usize) -> Option<Self> {
+        let start = self.start.max(from);
+        let end = self.end().min(to);
+        (start < end).then(|| Self {
+            path: self.path.clone(),
+            start,
+            offset: self.offset + start - self.start,
+            length: end - start,
+        })
+    }
+
     pub fn split(&mut self, frame: usize) -> Option<Self> {
         if !(self.start < frame && frame < self.end()) {
             return None;
@@ -94,7 +105,7 @@ impl Track {
         Self {
             name,
             color: COLORS[index % COLORS.len()],
-            waveform: [217, 231, 255],
+            waveform: [30, 65, 110],
             gain: 1.0,
             mute: false,
             solo: false,
@@ -108,6 +119,8 @@ pub struct Session {
     pub bpm: f64,
     pub anchor: usize,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub pattern: crate::beat::Pattern,
 }
 
 impl Default for Session {
@@ -116,6 +129,7 @@ impl Default for Session {
             bpm: 120.0,
             anchor: 0,
             tracks: Vec::new(),
+            pattern: crate::beat::Pattern::default(),
         }
     }
 }
@@ -133,6 +147,7 @@ impl Session {
     pub fn validate(&self, audio: &Library) -> bool {
         (60.0..=200.0).contains(&self.bpm)
             && self.anchor <= MAX_FRAMES
+            && self.pattern.valid(audio)
             && self.tracks.iter().all(|track| {
                 (0.0..=2.0).contains(&track.gain)
                     && track.clips.iter().all(|clip| {
