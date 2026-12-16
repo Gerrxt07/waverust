@@ -1,7 +1,7 @@
 use crate::{
     audio::{self, Output, Result},
     beat::{self, Lane, Pattern},
-    preferences::{Action, Binding, Preferences},
+    preferences::{Action, Binding, Preferences, ZoomAnchor},
     session::{Audio, Clip, Library, MAX_FRAMES, Mix, Session, Track},
     storage,
     tempo::{self, Tempo},
@@ -50,6 +50,7 @@ pub struct Studio {
     pub track: usize,
     pub cursor: usize,
     pub zoom: f32,
+    pub timeline_width: f32,
     pub view_start: usize,
     pub follow_playhead: bool,
     pub drag: Option<ClipDrag>,
@@ -113,6 +114,7 @@ impl Studio {
             track: 0,
             cursor: 0,
             zoom: 96.0,
+            timeline_width: 0.0,
             view_start: 0,
             follow_playhead: true,
             drag: None,
@@ -594,13 +596,34 @@ impl Studio {
         self.update_mix();
     }
 
-    pub fn zoom_at(&mut self, factor: f32, anchor_pixels: f32) {
+    pub fn zoom_timeline(&mut self, factor: f32, pointer_offset: Option<f32>) {
         let zoom = (self.zoom * factor).clamp(4.0, 1800.0);
-        let offset = f64::from(anchor_pixels) * f64::from(crate::tempo::SAMPLE_RATE);
-        let start =
-            self.view_start as f64 + offset / f64::from(self.zoom) - offset / f64::from(zoom);
-        self.view_start = start.round().clamp(0.0, MAX_FRAMES as f64) as usize;
+        if zoom == self.zoom {
+            return;
+        }
+        let rate = f64::from(crate::tempo::SAMPLE_RATE);
+        let width = f64::from(self.timeline_width);
+        let current_scale = f64::from(self.zoom) / rate;
+        let new_scale = f64::from(zoom) / rate;
+        let (frame, pixel) = if let Some(pointer) =
+            pointer_offset.filter(|_| self.preferences.zoom_anchor == ZoomAnchor::Pointer)
+        {
+            let pixel = f64::from(pointer).clamp(0.0, width);
+            (self.view_start as f64 + pixel / current_scale, pixel)
+        } else {
+            let frame = self.cursor as f64;
+            let pixel = (frame - self.view_start as f64) * current_scale;
+            let pixel = if (0.0..=width).contains(&pixel) {
+                pixel
+            } else {
+                width / 2.0
+            };
+            (frame, pixel)
+        };
+        let limit = (MAX_FRAMES as f64 - width / new_scale).max(0.0);
+        self.view_start = (frame - pixel / new_scale).round().clamp(0.0, limit) as usize;
         self.zoom = zoom;
+        self.follow_playhead = false;
     }
 
     pub fn seek(&mut self, frame: usize) {
@@ -1041,8 +1064,9 @@ impl Studio {
                     self.apply_clip_move(anchor, movement);
                 }
             }
-            Action::ZoomIn => self.zoom_at(1.4, 0.0),
-            Action::ZoomOut => self.zoom_at(1.0 / 1.4, 0.0),
+            Action::ZoomIn if !self.beat_mode => self.zoom_timeline(1.4, None),
+            Action::ZoomOut if !self.beat_mode => self.zoom_timeline(1.0 / 1.4, None),
+            Action::ZoomIn | Action::ZoomOut => {}
         }
     }
 }

@@ -241,6 +241,13 @@ pub fn pressed(ctx: &egui::Context) -> Option<Binding> {
     })
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ZoomAnchor {
+    #[default]
+    Playhead,
+    Pointer,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -251,6 +258,7 @@ pub struct Preferences {
     pub grid: [u8; 3],
     pub playhead: [u8; 3],
     pub snap: bool,
+    pub zoom_anchor: ZoomAnchor,
     #[serde(default)]
     fine_move_shortcuts: bool,
 }
@@ -268,6 +276,7 @@ impl Default for Preferences {
             grid: [190, 201, 214],
             playhead: [190, 62, 52],
             snap: true,
+            zoom_anchor: ZoomAnchor::default(),
             fine_move_shortcuts: true,
         }
     }
@@ -301,5 +310,20 @@ impl Preferences {
                 *color = next;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_preferences_default_to_playhead_and_pointer_choice_persists() {
+        let mut preferences: Preferences = serde_json::from_str("{}").unwrap();
+        assert!(preferences.zoom_anchor == ZoomAnchor::Playhead);
+        preferences.zoom_anchor = ZoomAnchor::Pointer;
+        let saved = serde_json::to_string(&preferences).unwrap();
+        let reopened: Preferences = serde_json::from_str(&saved).unwrap();
+        assert!(reopened.zoom_anchor == ZoomAnchor::Pointer);
     }
 }

@@ -16,7 +16,7 @@ Use **Move** to drag clips. Shift-click clips to move them together, or click a 
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. A split or trim uses the playhead.
 
-In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the mouse pointer. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks.
+In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › Timeline › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks.
 
 ## Make a beat
 

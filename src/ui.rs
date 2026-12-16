@@ -1,6 +1,6 @@
 use crate::{
     app::{ClipDrag, Studio, name},
-    preferences::{self, Action, Preferences},
+    preferences::{self, Action, Preferences, ZoomAnchor},
     session::MAX_FRAMES,
     tempo::{SAMPLE_RATE, beat_frames},
 };
@@ -419,6 +419,7 @@ impl Studio {
         });
         let width = ui.available_width();
         let timeline_width = (width - HEADER).max(1.0);
+        self.timeline_width = timeline_width;
         let viewport = ui.available_rect_before_wrap();
         let pointer = ui.input(|input| input.pointer.hover_pos());
         let mut pan = 0.0;
@@ -433,8 +434,7 @@ impl Studio {
             });
             if factor != 1.0 || horizontal != 0.0 {
                 self.follow_playhead = false;
-                let anchor = (pointer.x - viewport.left() - HEADER).clamp(0.0, timeline_width);
-                self.zoom_at(factor, anchor);
+                self.zoom_timeline(factor, Some(pointer.x - viewport.left() - HEADER));
                 pan = horizontal;
             }
         }
@@ -987,6 +987,13 @@ impl Studio {
         let mut open = self.settings;
         let mut changed = false;
         egui::Window::new("Settings").open(&mut open).default_width(420.0).show(ctx, |ui| {
+            ui.heading("Timeline");
+            ui.horizontal(|ui| {
+                ui.label("Zoom around");
+                changed |= ui.radio_value(&mut self.preferences.zoom_anchor, ZoomAnchor::Playhead, "Playhead").changed();
+                changed |= ui.radio_value(&mut self.preferences.zoom_anchor, ZoomAnchor::Pointer, "Mouse pointer").changed();
+            });
+            ui.separator();
             ui.horizontal(|ui| {
                 ui.heading("Appearance");
                 if ui.small_button("Reset colors").clicked() {
@@ -1142,6 +1149,7 @@ mod tests {
         send(egui::Modifiers::NONE, 6.0, &mut studio);
         assert_eq!(studio.zoom, 96.0);
         assert_eq!(studio.view_start, 0);
+        studio.preferences.zoom_anchor = ZoomAnchor::Pointer;
         let anchor = f64::from(pointer.x - 8.0 - HEADER) * f64::from(SAMPLE_RATE);
         let before = anchor / f64::from(studio.zoom);
         send(egui::Modifiers::COMMAND, 6.0, &mut studio);
@@ -1157,5 +1165,18 @@ mod tests {
         assert_eq!(studio.view_start, start);
         send(egui::Modifiers::COMMAND, -6.0, &mut studio);
         assert!((studio.zoom - 96.0).abs() < 0.001);
+        studio.preferences.zoom_anchor = ZoomAnchor::Playhead;
+        studio.cursor = 170_000;
+        let pixel = (studio.cursor - studio.view_start) as f64 * f64::from(studio.zoom)
+            / f64::from(SAMPLE_RATE);
+        send(egui::Modifiers::COMMAND, 6.0, &mut studio);
+        let after = (studio.cursor - studio.view_start) as f64 * f64::from(studio.zoom)
+            / f64::from(SAMPLE_RATE);
+        assert!((pixel - after).abs() <= 0.01);
+        studio.cursor = 1_000_000;
+        studio.run(&ctx, Action::ZoomIn);
+        let after = (studio.cursor - studio.view_start) as f64 * f64::from(studio.zoom)
+            / f64::from(SAMPLE_RATE);
+        assert!((after - f64::from(studio.timeline_width) / 2.0).abs() <= 0.01);
     }
 }
