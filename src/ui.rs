@@ -3,7 +3,7 @@ use crate::{
     file_drop::FileDrop,
     preferences::{self, Action, Preferences, ZoomAnchor},
     session::MAX_FRAMES,
-    tempo::{SAMPLE_RATE, beat_frames},
+    tempo::{MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames},
 };
 use eframe::egui::{
     self, Align2, Color32, Context, FontId, Frame, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -74,139 +74,7 @@ impl eframe::App for Studio {
         visuals.selection.stroke.color = accent;
         ctx.set_visuals(visuals);
 
-        egui::TopBottomPanel::top("top")
-            .frame(
-                Frame::new()
-                    .fill(PANEL)
-                    .inner_margin(egui::Margin::symmetric(20, 12)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(logo) = &self.logo {
-                        ui.image((logo.id(), vec2(34.0, 34.0)));
-                    }
-                    ui.label(RichText::new("WaveRust").size(22.0).strong());
-                    ui.separator();
-                    let editor = ui.selectable_label(!self.beat_mode, "Editor");
-                    let beat = ui.selectable_label(self.beat_mode, "Beat Maker");
-                    if (editor.clicked() && self.beat_mode) || (beat.clicked() && !self.beat_mode) {
-                        command = Some(Action::Mode);
-                    }
-                    ui.separator();
-                    ui.label(
-                        RichText::new(
-                            self.path
-                                .as_deref()
-                                .map_or_else(|| "Untitled project".into(), name),
-                        )
-                        .size(15.0),
-                    );
-                    if self.dirty {
-                        ui.label(RichText::new("•").color(accent));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("Settings").clicked() {
-                            command = Some(Action::Settings);
-                        }
-                        if ui.button("Export WAV").clicked() {
-                            command = Some(Action::Export);
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    RichText::new("Import audio").color(Color32::WHITE).strong(),
-                                )
-                                .fill(accent),
-                            )
-                            .clicked()
-                        {
-                            command = Some(Action::Import);
-                        }
-                    });
-                });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.menu_button("File", |ui| {
-                        for action in [Action::New, Action::Open, Action::Save, Action::SaveAs] {
-                            choice(ui, action.label(), action, &mut command);
-                        }
-                    });
-                    ui.menu_button("Edit", |ui| {
-                        for action in [
-                            Action::Undo,
-                            Action::Redo,
-                            Action::Cut,
-                            Action::Copy,
-                            Action::Paste,
-                            Action::Split,
-                            Action::TrimStart,
-                            Action::TrimEnd,
-                            Action::Duplicate,
-                            Action::Delete,
-                            Action::RippleDelete,
-                            Action::Crop,
-                            Action::ClearRange,
-                            Action::RemoveTrack,
-                            Action::SetBeat,
-                        ] {
-                            choice(ui, action.label(), action, &mut command);
-                        }
-                    });
-                    ui.separator();
-                    if ui
-                        .button(if self.playing || self.beat_playing {
-                            "Pause"
-                        } else if self.beat_mode {
-                            "▶  Loop pattern"
-                        } else {
-                            "▶  Play"
-                        })
-                        .clicked()
-                    {
-                        command = Some(Action::Play);
-                    }
-                    if ui.button("■  Stop").clicked() {
-                        command = Some(Action::Stop);
-                    }
-                    let position = if self.beat_mode {
-                        let steps = self.session.pattern.bars * crate::beat::STEPS_PER_BAR;
-                        let at = (self.beat_position as f64 / (beat_frames(self.session.bpm) / 4.0))
-                            .floor() as usize
-                            % steps;
-                        format!("Bar {} · Step {:02}", at / 16 + 1, at % 16 + 1)
-                    } else {
-                        time(self.cursor)
-                    };
-                    ui.label(RichText::new(position).monospace().size(16.0).color(accent));
-                    ui.separator();
-                    let mut bpm = self.session.bpm;
-                    if ui
-                        .add_enabled(
-                            self.pending.is_none(),
-                            egui::DragValue::new(&mut bpm)
-                                .speed(0.1)
-                                .range(60.0..=200.0)
-                                .max_decimals(1)
-                                .suffix(" BPM"),
-                        )
-                        .changed()
-                    {
-                        self.store_undo();
-                        self.session.bpm = bpm;
-                        self.restart_beat();
-                    }
-                    if !self.beat_mode && ui.button("Detect tempo").clicked() {
-                        command = Some(Action::Analyze);
-                    }
-                    if ui
-                        .selectable_label(self.preferences.snap, "Snap")
-                        .on_hover_text("Snap moves to beats, clip edges or the playhead. Hold Alt to move freely.")
-                        .clicked()
-                    {
-                        command = Some(Action::Snap);
-                    }
-                });
-            });
+        self.command_bars(ctx, accent, &mut command);
 
         egui::TopBottomPanel::bottom("status")
             .frame(
@@ -283,6 +151,151 @@ impl eframe::App for Studio {
 }
 
 impl Studio {
+    fn command_bars(&mut self, ctx: &Context, accent: Color32, command: &mut Option<Action>) {
+        egui::TopBottomPanel::top("project_menu")
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(248, 250, 253))
+                    .inner_margin(egui::Margin::symmetric(12, 4))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(216, 224, 235))),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if let Some(logo) = &self.logo {
+                        ui.image((logo.id(), vec2(22.0, 22.0)));
+                    }
+                    ui.strong("WaveRust");
+                    ui.separator();
+                    let menus: &[(&str, &[Action])] = &[
+                        (
+                            "File",
+                            &[
+                                Action::New,
+                                Action::Open,
+                                Action::Import,
+                                Action::Save,
+                                Action::SaveAs,
+                                Action::Export,
+                            ],
+                        ),
+                        (
+                            "Edit",
+                            &[
+                                Action::Undo,
+                                Action::Redo,
+                                Action::Cut,
+                                Action::Copy,
+                                Action::Paste,
+                                Action::Duplicate,
+                                Action::Delete,
+                            ],
+                        ),
+                        (
+                            "Select",
+                            &[Action::ClearRange, Action::Crop, Action::RippleDelete],
+                        ),
+                        (
+                            "View",
+                            &[
+                                Action::ZoomIn,
+                                Action::ZoomOut,
+                                Action::Mode,
+                                Action::Settings,
+                            ],
+                        ),
+                        ("Transport", &[Action::Play, Action::Stop]),
+                        (
+                            "Tracks",
+                            &[Action::AddTrack, Action::RemoveTrack, Action::Library],
+                        ),
+                        (
+                            "Tools",
+                            &[
+                                Action::RangeTool,
+                                Action::Split,
+                                Action::TrimStart,
+                                Action::TrimEnd,
+                                Action::Snap,
+                            ],
+                        ),
+                        ("Analyze", &[Action::Analyze, Action::SetBeat]),
+                    ];
+                    for &(label, actions) in menus {
+                        ui.menu_button(label, |ui| {
+                            for &action in actions {
+                                choice(ui, action.label(), action, command);
+                            }
+                        });
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.dirty {
+                            ui.label(RichText::new("•").color(accent));
+                        }
+                        let title = self
+                            .path
+                            .as_deref()
+                            .map_or_else(|| "Untitled project".into(), name);
+                        ui.add(egui::Label::new(RichText::new(&title).color(MUTED)).truncate())
+                            .on_hover_text(title);
+                    });
+                });
+            });
+        egui::TopBottomPanel::top("editor_tools")
+            .frame(Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(12, 9)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.group(|ui| {
+                        let editor = ui.selectable_label(!self.beat_mode, "Editor");
+                        let beat = ui.selectable_label(self.beat_mode, "Beat Maker");
+                        if (editor.clicked() && self.beat_mode) || (beat.clicked() && !self.beat_mode) {
+                            *command = Some(Action::Mode);
+                        }
+                    });
+                    ui.separator();
+                    let running = self.playing || self.beat_playing;
+                    let play_label = if running { "Pause" } else if self.beat_mode { "Loop" } else { "Play" };
+                    if ui.add_sized([56.0, 28.0], egui::Button::new(play_label)).clicked() {
+                        *command = Some(Action::Play);
+                    }
+                    if ui.add_sized([44.0, 28.0], egui::Button::new("Stop")).clicked() {
+                        *command = Some(Action::Stop);
+                    }
+                    let position = if self.beat_mode {
+                        let steps = self.session.pattern.bars * crate::beat::STEPS_PER_BAR;
+                        let at = (self.beat_position as f64 / (beat_frames(self.session.bpm) / 4.0)).floor() as usize % steps;
+                        format!("{}.{}", at / 16 + 1, at % 16 + 1)
+                    } else { time(self.cursor) };
+                    ui.add_sized([104.0, 28.0], egui::Label::new(RichText::new(position).monospace().size(15.0).color(accent)));
+                    ui.separator();
+                    let mut bpm = self.session.bpm;
+                    if ui.add_enabled(self.pending.is_none(), egui::DragValue::new(&mut bpm)
+                        .speed(0.01).range(MIN_BPM..=MAX_BPM).fixed_decimals(2).suffix(" BPM"))
+                        .on_hover_text("Project tempo · click to enter an exact BPM").changed()
+                    {
+                        self.store_undo();
+                        self.session.bpm = bpm;
+                        self.restart_beat();
+                    }
+                    if !self.beat_mode && ui.add_enabled(self.session.end() > 0 && self.pending.is_none(),
+                        egui::Button::new("Detect tempo")).clicked() {
+                        *command = Some(Action::Analyze);
+                    }
+                    if ui.selectable_label(self.preferences.snap, "Snap")
+                        .on_hover_text("Snap moves to beats, clip edges or the playhead. Hold Alt to move freely.").clicked()
+                    {
+                        *command = Some(Action::Snap);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Settings").clicked() { *command = Some(Action::Settings); }
+                        if ui.button("Export WAV").clicked() { *command = Some(Action::Export); }
+                        if ui.add(egui::Button::new(RichText::new("Import audio").color(Color32::WHITE).strong()).fill(accent)).clicked() {
+                            *command = Some(Action::Import);
+                        }
+                    });
+                });
+            });
+    }
+
     fn library(&mut self, ui: &mut Ui, command: &mut Option<Action>) {
         ui.heading("Sample library");
         ui.add_space(8.0);

@@ -258,7 +258,7 @@ impl Studio {
         if let Some(guess) = guess {
             self.session.bpm = guess.bpm;
             self.session.anchor = guess.first_beat;
-            self.status = format!("Estimated tempo {:.1} BPM", guess.bpm);
+            self.status = format!("Estimated tempo {:.2} BPM", guess.bpm);
         } else {
             self.status = "No steady beat detected. Set BPM by hand.".into();
         }

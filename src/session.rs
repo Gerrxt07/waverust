@@ -145,7 +145,7 @@ impl Session {
     }
 
     pub fn validate(&self, audio: &Library) -> bool {
-        (60.0..=200.0).contains(&self.bpm)
+        (crate::tempo::MIN_BPM..=crate::tempo::MAX_BPM).contains(&self.bpm)
             && self.anchor <= MAX_FRAMES
             && self.pattern.valid(audio)
             && self.tracks.iter().all(|track| {
