@@ -1,4 +1,4 @@
-use crate::{shortcuts, theme::Palette};
+use crate::{shortcuts, theme::Palette, widgets::segmented_pair};
 use eframe::egui::{self, Context, RichText};
 use waverust_app::Studio;
 use waverust_core::{Action, Preferences, Theme, ZoomAnchor};
@@ -9,97 +9,111 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
     let mut changed = false;
     egui::Window::new("Settings")
         .open(&mut open)
-        .default_width(420.0)
+        .default_width(440.0)
         .show(ctx, |ui| {
-            ui.heading("Timeline");
-            ui.horizontal(|ui| {
-                ui.label("Zoom around");
-                changed |= ui
-                    .radio_value(
-                        &mut studio.preferences.zoom_anchor,
-                        ZoomAnchor::Playhead,
-                        "Playhead",
-                    )
-                    .changed();
-                changed |= ui
-                    .radio_value(
-                        &mut studio.preferences.zoom_anchor,
-                        ZoomAnchor::Pointer,
-                        "Mouse pointer",
-                    )
-                    .changed();
+            ui.spacing_mut().item_spacing.y = 8.0;
+
+            palette.card_frame().show(ui, |ui| {
+                ui.label(RichText::new("Timeline").strong().size(13.0));
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Zoom around").size(12.0).color(palette.muted));
+                    let pointer_active = studio.preferences.zoom_anchor == ZoomAnchor::Pointer;
+                    if let Some(is_pointer) =
+                        segmented_pair(ui, &palette, "Playhead", "Mouse pointer", pointer_active)
+                    {
+                        studio.preferences.zoom_anchor = if is_pointer {
+                            ZoomAnchor::Pointer
+                        } else {
+                            ZoomAnchor::Playhead
+                        };
+                        changed = true;
+                    }
+                });
             });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.heading("Appearance");
-                if ui.small_button("Reset colors").clicked() {
-                    *studio.preferences.colors_mut() = studio.preferences.theme.colors();
-                    changed = true;
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Theme");
-                changed |= ui
-                    .selectable_value(&mut studio.preferences.theme, Theme::Light, "Light")
-                    .changed();
-                changed |= ui
-                    .selectable_value(&mut studio.preferences.theme, Theme::Dark, "Dark")
-                    .changed();
-            });
-            egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
-                let colors = studio.preferences.colors_mut();
-                for (label, value) in [
-                    ("Accent", &mut colors.accent),
-                    ("Timeline", &mut colors.background),
-                    ("Beat grid", &mut colors.grid),
-                    ("Playhead", &mut colors.playhead),
-                ] {
-                    ui.label(label);
-                    changed |= ui.color_edit_button_srgb(value).changed();
-                    ui.end_row();
-                }
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.heading("Keyboard shortcuts");
-                if ui.button("Restore defaults").clicked() {
-                    studio.preferences.shortcuts = Preferences::default().shortcuts;
-                    studio.binding = None;
-                    changed = true;
-                }
-            });
-            ui.label(
-                RichText::new(
-                    "Click a binding and press a key combination. Reusing one moves it to the new action.",
-                )
-                .color(palette.muted),
-            );
-            egui::ScrollArea::vertical().max_height(388.0).show(ui, |ui| {
-                egui::Grid::new("shortcuts")
-                    .striped(true)
-                    .min_col_width(105.0)
-                    .show(ui, |ui| {
-                        for action in Action::ALL {
-                            ui.label(action.label());
-                            let label = if studio.binding == Some(action) {
-                                "Press keys…".into()
-                            } else {
-                                studio.preferences.shortcuts.get(&action).map_or_else(
-                                    || "Unassigned".into(),
-                                    |b| shortcuts::format_binding(ctx, b),
-                                )
-                            };
-                            if ui.button(label).clicked() {
-                                studio.binding = Some(action);
-                            }
-                            if ui.small_button("Clear").clicked() {
-                                studio.preferences.shortcuts.remove(&action);
-                                studio.binding = None;
-                                changed = true;
-                            }
-                            ui.end_row();
+
+            palette.card_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Appearance").strong().size(13.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Reset colors").clicked() {
+                            *studio.preferences.colors_mut() = studio.preferences.theme.colors();
+                            changed = true;
                         }
                     });
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Theme").size(12.0).color(palette.muted));
+                    let dark_active = studio.preferences.theme == Theme::Dark;
+                    if let Some(is_dark) = segmented_pair(ui, &palette, "Light", "Dark", dark_active)
+                    {
+                        studio.preferences.theme = if is_dark { Theme::Dark } else { Theme::Light };
+                        changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+                egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
+                    let colors = studio.preferences.colors_mut();
+                    for (label, value) in [
+                        ("Accent", &mut colors.accent),
+                        ("Timeline", &mut colors.background),
+                        ("Beat grid", &mut colors.grid),
+                        ("Playhead", &mut colors.playhead),
+                    ] {
+                        ui.label(RichText::new(label).size(12.0));
+                        changed |= ui.color_edit_button_srgb(value).changed();
+                        ui.end_row();
+                    }
+                });
+            });
+
+            palette.card_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Keyboard shortcuts").strong().size(13.0));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Restore defaults").clicked() {
+                            studio.preferences.shortcuts = Preferences::default().shortcuts;
+                            studio.binding = None;
+                            changed = true;
+                        }
+                    });
+                });
+                ui.label(
+                    RichText::new(
+                        "Click a binding and press a key combination. Reusing one moves it to the new action.",
+                    )
+                    .size(11.5)
+                    .color(palette.muted),
+                );
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| {
+                    egui::Grid::new("shortcuts")
+                        .striped(true)
+                        .min_col_width(110.0)
+                        .show(ui, |ui| {
+                            for action in Action::ALL {
+                                ui.label(RichText::new(action.label()).size(12.0));
+                                let label = if studio.binding == Some(action) {
+                                    "Press keys…".into()
+                                } else {
+                                    studio.preferences.shortcuts.get(&action).map_or_else(
+                                        || "Unassigned".into(),
+                                        |b| shortcuts::format_binding(ctx, b),
+                                    )
+                                };
+                                if ui.button(RichText::new(label).monospace().size(11.5)).clicked() {
+                                    studio.binding = Some(action);
+                                }
+                                if ui.small_button("Clear").clicked() {
+                                    studio.preferences.shortcuts.remove(&action);
+                                    studio.binding = None;
+                                    changed = true;
+                                }
+                                ui.end_row();
+                            }
+                        });
+                });
             });
         });
     studio.settings = open;

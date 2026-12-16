@@ -7,9 +7,10 @@ pub mod shortcuts;
 pub mod theme;
 pub mod timeline;
 pub mod toolbar;
+pub mod widgets;
 
 use dialogs::RfdDialogs;
-use eframe::egui::{self, Context, Frame};
+use eframe::egui::{self, Context, Frame, Margin, Stroke};
 use file_drop::FileDrop;
 use std::sync::Arc;
 use theme::Palette;
@@ -109,7 +110,8 @@ impl eframe::App for WaveRustApp {
             .frame(
                 Frame::new()
                     .fill(palette.panel)
-                    .inner_margin(egui::Margin::same(13)),
+                    .stroke(Stroke::new(1.0_f32, palette.hairline))
+                    .inner_margin(Margin::same(12)),
             )
             .show(ctx, |ui| {
                 library_panel::library_panel(&mut self.studio, ui, &mut command);
@@ -119,7 +121,7 @@ impl eframe::App for WaveRustApp {
             .frame(
                 Frame::new()
                     .fill(palette.canvas)
-                    .inner_margin(egui::Margin::same(10)),
+                    .inner_margin(Margin::same(10)),
             )
             .show(ctx, |ui| {
                 if self.studio.beat_mode {

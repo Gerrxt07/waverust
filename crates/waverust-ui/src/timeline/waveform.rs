@@ -2,8 +2,10 @@ use crate::{
     theme::{Palette, color},
     timeline::grid::TimelineAxis,
 };
-use eframe::egui::{self, Align2, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
+use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
 use waverust_core::{Clip, Library, Track, display_name};
+
+const CLIP_HEADER_HEIGHT: f32 = 19.0;
 
 pub struct ClipAppearance<'a> {
     pub track: &'a Track,
@@ -33,38 +35,84 @@ pub fn paint_clip(
         audible,
         moving,
     } = appearance;
+
     let tint = if audible {
         color(track.color)
     } else {
         palette.border
     };
-    let fill = if !audible {
+    let body_fill = if !audible {
         palette
             .canvas
-            .lerp_to_gamma(palette.border, if selected { 0.42 } else { 0.30 })
+            .lerp_to_gamma(palette.border, if selected { 0.36 } else { 0.24 })
     } else if moving {
-        palette.panel.lerp_to_gamma(tint, 0.35)
+        palette.panel.lerp_to_gamma(tint, 0.38)
     } else {
-        tint.gamma_multiply(if selected { 0.48 } else { 0.31 })
+        palette
+            .canvas
+            .lerp_to_gamma(tint, if selected { 0.38 } else { 0.24 })
     };
-    painter.rect_filled(shown, 5, fill);
-    if let Some(file) = audio.get(&clip.path) {
+    let header_fill = if !audible {
+        palette
+            .panel
+            .lerp_to_gamma(palette.border, if selected { 0.45 } else { 0.32 })
+    } else if moving {
+        palette.panel.lerp_to_gamma(tint, 0.56)
+    } else {
+        palette
+            .canvas
+            .lerp_to_gamma(tint, if selected { 0.58 } else { 0.42 })
+    };
+
+    painter.rect_filled(shown, 4, body_fill);
+
+    let header_height = CLIP_HEADER_HEIGHT.min(shown.height());
+    let header_rect = Rect::from_min_size(shown.min, vec2(shown.width(), header_height));
+    painter.rect_filled(
+        header_rect,
+        CornerRadius {
+            nw: 4,
+            ne: 4,
+            sw: 0,
+            se: 0,
+        },
+        header_fill,
+    );
+    painter.line_segment(
+        [header_rect.left_bottom(), header_rect.right_bottom()],
+        Stroke::new(
+            1.0_f32,
+            tint.gamma_multiply(if audible { 0.45 } else { 0.3 }),
+        ),
+    );
+
+    let body_rect = Rect::from_min_max(
+        pos2(
+            shown.left(),
+            (shown.top() + header_height).min(shown.bottom()),
+        ),
+        shown.max,
+    );
+
+    if let Some(file) = audio.get(&clip.path)
+        && body_rect.height() > 4.0
+    {
         let wave = if !audible {
             palette.inactive_track()
         } else if palette.dark && track.waveform == [30, 65, 110] {
-            tint.lerp_to_gamma(palette.text, 0.62)
+            tint.lerp_to_gamma(palette.text, 0.72)
         } else {
             color(track.waveform)
         };
-        let wave_painter = painter.with_clip_rect(shown);
+        let wave_painter = painter.with_clip_rect(body_rect);
         if axis.scale >= 1.0 {
-            let samples = axis.visible_samples(shown, start, clip.length);
+            let samples = axis.visible_samples(body_rect, start, clip.length);
             for (channel, height_fraction) in [0.25, 0.75].into_iter().enumerate() {
-                let y = shown.top() + 18.0 + height_fraction * (shown.height() - 18.0);
-                let amplitude = (shown.height() - 18.0) / 4.0 - 2.0;
+                let y = body_rect.top() + height_fraction * body_rect.height();
+                let amplitude = (body_rect.height() / 4.0 - 2.0).max(1.0);
                 wave_painter.line_segment(
-                    [pos2(shown.left(), y), pos2(shown.right(), y)],
-                    Stroke::new(1.0_f32, wave.gamma_multiply(0.27)),
+                    [pos2(body_rect.left(), y), pos2(body_rect.right(), y)],
+                    Stroke::new(1.0_f32, wave.gamma_multiply(0.24)),
                 );
                 let points: Vec<_> = samples
                     .clone()
@@ -75,7 +123,7 @@ pub fn paint_clip(
                     .collect();
                 if axis.scale >= 3.0 || points.len() == 1 {
                     for &point in &points {
-                        wave_painter.circle_filled(point, 1.6, wave);
+                        wave_painter.circle_filled(point, 1.5, wave);
                     }
                 }
                 if points.len() > 1 {
@@ -83,14 +131,23 @@ pub fn paint_clip(
                 }
             }
         } else {
-            let center = shown.center().y + 6.0;
-            let mut pixel = shown.left().ceil();
+            let center = body_rect.center().y;
+            let max_amp = (body_rect.height() * 0.45).max(1.0);
+            wave_painter.line_segment(
+                [
+                    pos2(body_rect.left(), center),
+                    pos2(body_rect.right(), center),
+                ],
+                Stroke::new(1.0_f32, wave.gamma_multiply(0.18)),
+            );
+            let mut pixel = body_rect.left().ceil();
             let end = start + clip.length;
-            while pixel < shown.right() {
+            while pixel < body_rect.right() {
                 let a = (axis.frame(pixel).floor() as usize).clamp(start, end - 1);
                 let b = (axis.frame(pixel + 1.0).ceil() as usize).clamp(a + 1, end);
-                let height =
-                    (file.peak(clip.offset + a - start, clip.offset + b - start) * 28.0).max(0.5);
+                let height = (file.peak(clip.offset + a - start, clip.offset + b - start)
+                    * max_amp)
+                    .max(0.5);
                 wave_painter.line_segment(
                     [pos2(pixel, center - height), pos2(pixel, center + height)],
                     Stroke::new(1.0_f32, wave),
@@ -99,19 +156,34 @@ pub fn paint_clip(
             }
         }
     }
+
     if shown.width() >= 34.0 {
-        painter.with_clip_rect(shown.shrink(2.0)).text(
-            shown.left_top() + vec2(7.0, 5.0),
-            Align2::LEFT_TOP,
-            display_name(&clip.path),
-            FontId::proportional(12.0),
-            if audible { palette.text } else { palette.muted },
-        );
+        painter
+            .with_clip_rect(header_rect.shrink2(vec2(5.0, 1.0)))
+            .text(
+                pos2(header_rect.left() + 6.0, header_rect.center().y),
+                Align2::LEFT_CENTER,
+                display_name(&clip.path),
+                FontId::proportional(11.5),
+                if audible { palette.text } else { palette.muted },
+            );
     }
+
+    let border_color = if selected {
+        if audible {
+            tint.lerp_to_gamma(palette.text, 0.42)
+        } else {
+            palette.text
+        }
+    } else if audible {
+        tint.gamma_multiply(0.8)
+    } else {
+        palette.border
+    };
     painter.rect_stroke(
         shown,
-        5,
-        Stroke::new(if selected { 2.0_f32 } else { 1.0 }, tint),
+        4,
+        Stroke::new(if selected { 1.75_f32 } else { 1.0 }, border_color),
         StrokeKind::Inside,
     );
 }

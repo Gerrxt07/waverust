@@ -60,31 +60,31 @@ pub fn paint_timeline_grid(
             let major = frame % stride == 0;
             painter.line_segment(
                 [
-                    pos2(x, ruler.bottom() - if major { 12.0 } else { 6.0 }),
+                    pos2(x, ruler.bottom() - if major { 10.0 } else { 5.0 }),
                     pos2(x, bottom),
                 ],
                 Stroke::new(
                     1.0_f32,
                     if major {
-                        palette.grid
+                        palette.grid.gamma_multiply(0.75)
                     } else {
-                        palette.grid.gamma_multiply(0.35)
+                        palette.grid.gamma_multiply(0.28)
                     },
                 ),
             );
             if major {
                 labels.text(
-                    pos2(x + 3.0, ruler.top() + 2.0),
+                    pos2(x + 4.0, ruler.top() + 3.0),
                     Align2::LEFT_TOP,
                     format!("{frame} smp"),
                     FontId::monospace(10.0),
-                    palette.muted,
+                    palette.text,
                 );
                 labels.text(
-                    pos2(x + 3.0, ruler.bottom() - 3.0),
+                    pos2(x + 4.0, ruler.bottom() - 3.0),
                     Align2::LEFT_BOTTOM,
                     time(frame),
-                    FontId::monospace(10.0),
+                    FontId::monospace(9.5),
                     palette.muted,
                 );
             }
@@ -118,7 +118,7 @@ pub fn paint_timeline_grid(
                     if bar {
                         ruler.top()
                     } else {
-                        ruler.bottom() - if beat { 12.0 } else { 6.0 }
+                        ruler.bottom() - if beat { 10.0 } else { 5.0 }
                     },
                 ),
                 pos2(x, bottom),
@@ -126,9 +126,9 @@ pub fn paint_timeline_grid(
             Stroke::new(
                 1.0_f32,
                 if bar {
-                    palette.grid
+                    palette.grid.gamma_multiply(0.85)
                 } else {
-                    palette.grid.gamma_multiply(if beat { 0.62 } else { 0.32 })
+                    palette.grid.gamma_multiply(if beat { 0.45 } else { 0.20 })
                 },
             ),
         );
@@ -142,15 +142,15 @@ pub fn paint_timeline_grid(
                 } else {
                     bar_number.to_string()
                 },
-                FontId::monospace(11.0),
-                palette.muted,
+                FontId::monospace(10.5),
+                palette.text,
             );
             if beat_pixels * 4.0 >= 55.0 {
                 labels.text(
                     pos2(x + 4.0, ruler.bottom() - 3.0),
                     Align2::LEFT_BOTTOM,
                     time(frame.max(0.0).round() as usize),
-                    FontId::monospace(10.0),
+                    FontId::monospace(9.5),
                     palette.muted,
                 );
             }
