@@ -101,6 +101,10 @@ impl Palette {
         visuals
     }
 
+    pub fn inactive_track(&self) -> Color32 {
+        Color32::from_gray(if self.dark { 130 } else { 145 })
+    }
+
     pub fn on_accent(&self) -> Color32 {
         let [r, g, b, _] = self.accent.to_array();
         let brightness = (u32::from(r) * 2126 + u32::from(g) * 7152 + u32::from(b) * 722) / 10_000;

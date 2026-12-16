@@ -18,7 +18,7 @@ Use **Move** to drag clips. Shift-click clips to move them together, or click a 
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. A split or trim uses the playhead.
 
-In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › Timeline › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks.
+In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › Timeline › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks. The ruler reveals musical subdivisions as you zoom in. At sample zoom it shows sample numbers and individual points for both channels. **Fit** displays the selection or the whole project.
 
 ## Make a beat
 
@@ -26,7 +26,7 @@ Open **Beat Maker** and load the built-in kick, snare and hat kit or add samples
 
 Set the number of repetitions and choose **Place at editor playhead** to create ordinary audio tracks in the editor. The original pattern stays editable. To hear the new version in the arrangement, place it again. Saving the project keeps both the pattern and the placed clips.
 
-Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header.
+Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header. Muted tracks and tracks excluded by solo appear gray. Explicit mute still applies to soloed tracks.
 
 Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 30 minutes. A project can load up to 60 minutes of source audio in total. Tempo detection estimates a steady beat across up to two minutes, then refines the period between analysis steps to reduce grid drift. The grid moves when BPM changes and clip audio keeps its original speed.
 

@@ -13,6 +13,9 @@ use std::{
     sync::{Arc, mpsc},
 };
 
+const MIN_TIMELINE_ZOOM: f32 = 0.25;
+const MAX_TIMELINE_ZOOM: f32 = tempo::SAMPLE_RATE as f32 * 12.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImportTarget {
     NewTracks { frame: usize },
@@ -623,7 +626,7 @@ impl Studio {
     }
 
     pub fn zoom_timeline(&mut self, factor: f32, pointer_offset: Option<f32>) {
-        let zoom = (self.zoom * factor).clamp(4.0, 1800.0);
+        let zoom = (self.zoom * factor).clamp(MIN_TIMELINE_ZOOM, MAX_TIMELINE_ZOOM);
         if zoom == self.zoom {
             return;
         }
@@ -806,7 +809,12 @@ impl Studio {
         if self.pending.is_some()
             && !matches!(
                 action,
-                Action::Play | Action::Stop | Action::Settings | Action::ZoomIn | Action::ZoomOut
+                Action::Play
+                    | Action::Stop
+                    | Action::Settings
+                    | Action::ZoomIn
+                    | Action::ZoomOut
+                    | Action::ZoomFit
             )
         {
             return;
@@ -1099,7 +1107,20 @@ impl Studio {
             }
             Action::ZoomIn if !self.beat_mode => self.zoom_timeline(1.4, None),
             Action::ZoomOut if !self.beat_mode => self.zoom_timeline(1.0 / 1.4, None),
-            Action::ZoomIn | Action::ZoomOut => {}
+            Action::ZoomFit if !self.beat_mode => {
+                let (from, to) = self.range.unwrap_or((0, self.session.end()));
+                if to > from {
+                    let rate = tempo::SAMPLE_RATE as f32;
+                    let width = self.timeline_width;
+                    self.zoom = (width * rate / (to - from) as f32)
+                        .clamp(MIN_TIMELINE_ZOOM, MAX_TIMELINE_ZOOM);
+                    let visible =
+                        (width as f64 * f64::from(rate) / f64::from(self.zoom)).ceil() as usize;
+                    self.view_start = from.min(MAX_FRAMES.saturating_sub(visible));
+                    self.follow_playhead = false;
+                }
+            }
+            Action::ZoomIn | Action::ZoomOut | Action::ZoomFit => {}
         }
     }
 }

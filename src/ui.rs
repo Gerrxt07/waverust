@@ -14,6 +14,159 @@ use eframe::egui::{
 const HEADER: f32 = 202.0;
 const ROW: f32 = 100.0;
 const RULER: f32 = 36.0;
+#[derive(Clone, Copy)]
+struct TimelineAxis {
+    left: f32,
+    start: usize,
+    scale: f64,
+}
+
+impl TimelineAxis {
+    fn x(self, frame: f64) -> f32 {
+        self.left + ((frame - self.start as f64) * self.scale) as f32
+    }
+
+    fn frame(self, x: f32) -> f64 {
+        (self.start as f64 + (f64::from(x) - f64::from(self.left)) / self.scale)
+            .clamp(0.0, MAX_FRAMES as f64)
+    }
+
+    fn visible_samples(self, bounds: Rect, start: usize, length: usize) -> std::ops::Range<usize> {
+        let first = (self.frame(bounds.left()).floor() as usize)
+            .saturating_sub(1)
+            .max(start);
+        let last = (self.frame(bounds.right()).ceil() as usize + 1).min(start + length);
+        first..last
+    }
+}
+
+struct ClipAppearance {
+    start: usize,
+    selected: bool,
+    audible: bool,
+    moving: bool,
+}
+
+fn paint_timeline_grid(
+    painter: &egui::Painter,
+    axis: TimelineAxis,
+    ruler: Rect,
+    bottom: f32,
+    session: &crate::session::Session,
+    palette: &Palette,
+) {
+    let labels = painter.with_clip_rect(ruler);
+    let first_frame = axis.frame(ruler.left());
+    let last_frame = axis.frame(ruler.right());
+    if axis.scale >= 1.0 {
+        let tick = ((12.0 / axis.scale).ceil() as usize)
+            .max(1)
+            .next_power_of_two();
+        let stride = tick * 8;
+        let first = (first_frame.ceil() as usize).div_ceil(tick) * tick;
+        for frame in (first..=last_frame.floor() as usize).step_by(tick) {
+            let x = axis.x(frame as f64);
+            let major = frame % stride == 0;
+            painter.line_segment(
+                [
+                    pos2(x, ruler.bottom() - if major { 12.0 } else { 6.0 }),
+                    pos2(x, bottom),
+                ],
+                Stroke::new(
+                    1.0_f32,
+                    if major {
+                        palette.grid
+                    } else {
+                        palette.grid.gamma_multiply(0.35)
+                    },
+                ),
+            );
+            if major {
+                labels.text(
+                    pos2(x + 3.0, ruler.top() + 2.0),
+                    Align2::LEFT_TOP,
+                    format!("{frame} smp"),
+                    FontId::monospace(10.0),
+                    palette.muted,
+                );
+                labels.text(
+                    pos2(x + 3.0, ruler.bottom() - 3.0),
+                    Align2::LEFT_BOTTOM,
+                    time(frame),
+                    FontId::monospace(10.0),
+                    palette.muted,
+                );
+            }
+        }
+        return;
+    }
+    let period = beat_frames(session.bpm);
+    let anchor = session.anchor as f64;
+    let beat_pixels = period * axis.scale;
+    let parts = [16_i64, 8, 4, 2, 1]
+        .into_iter()
+        .find(|parts| beat_pixels / (*parts as f64) >= 13.0)
+        .unwrap_or(1);
+    let step = if beat_pixels < 12.0 {
+        ((12.0 / (beat_pixels * 4.0)).ceil() as i64).max(1) * 4
+    } else {
+        1
+    };
+    let stride = period * step as f64 / parts as f64;
+    let first = ((first_frame - anchor) / stride).ceil() as i64;
+    let last = ((last_frame - anchor) / stride).floor() as i64;
+    for index in first..=last {
+        let frame = anchor + index as f64 * stride;
+        let x = axis.x(frame);
+        let beat = index * step % parts == 0;
+        let bar = index * step % (parts * 4) == 0;
+        painter.line_segment(
+            [
+                pos2(
+                    x,
+                    if bar {
+                        ruler.top()
+                    } else {
+                        ruler.bottom() - if beat { 12.0 } else { 6.0 }
+                    },
+                ),
+                pos2(x, bottom),
+            ],
+            Stroke::new(
+                1.0_f32,
+                if bar {
+                    palette.grid
+                } else {
+                    palette.grid.gamma_multiply(if beat { 0.62 } else { 0.32 })
+                },
+            ),
+        );
+        if bar {
+            let bar_number = index * step / (parts * 4) + 1;
+            labels.text(
+                pos2(x + 4.0, ruler.top() + 3.0),
+                Align2::LEFT_TOP,
+                if index < 0 {
+                    "·".into()
+                } else {
+                    bar_number.to_string()
+                },
+                FontId::monospace(11.0),
+                palette.muted,
+            );
+            if beat_pixels * 4.0 >= 55.0 {
+                labels.text(
+                    pos2(x + 4.0, ruler.bottom() - 3.0),
+                    Align2::LEFT_BOTTOM,
+                    time(frame.max(0.0).round() as usize),
+                    FontId::monospace(10.0),
+                    palette.muted,
+                );
+            }
+        }
+    }
+}
+
 fn choice(ui: &mut Ui, label: &str, action: Action, command: &mut Option<Action>) {
     if ui.button(label).clicked() {
         *command = Some(action);
@@ -485,6 +638,9 @@ impl Studio {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Fit").on_hover_text("Fit selection or project").clicked() {
+                    *command = Some(Action::ZoomFit);
+                }
                 if ui.button("+").on_hover_text("Zoom in").clicked() {
                     *command = Some(Action::ZoomIn);
                 }
@@ -595,15 +751,10 @@ impl Studio {
                 let lanes = Rect::from_min_size(ruler.left_bottom(), vec2(timeline_width, ROW * count.max(1) as f32));
                 let drop_zone = Rect::from_min_max(ruler.left_bottom(), grid.max).intersect(ui.clip_rect());
                 let painter = ui.painter_at(grid);
-                let pos = |frame: usize| x + (frame as f64 - self.view_start as f64) as f32 * scale;
-                let origin = self.view_start;
-                let x_for_frame = |value: usize| x + (value as f64 - origin as f64) as f32 * scale;
-                let frames_per_point = f64::from(SAMPLE_RATE) / f64::from(self.zoom);
-                let frame_for_x = |point: f32| {
-                    (origin as f64 + f64::from(point - x) * frames_per_point)
-                        .round().clamp(0.0, MAX_FRAMES as f64) as usize
-                };
-                let cursor_x = pos(self.cursor);
+                let axis = TimelineAxis { left: x, start: self.view_start, scale: f64::from(self.zoom) / f64::from(SAMPLE_RATE) };
+                let x_for_frame = |frame: usize| axis.x(frame as f64);
+                let frame_for_x = |x: f32| axis.frame(x).round() as usize;
+                let cursor_x = x_for_frame(self.cursor);
                 let grid_color = palette.grid;
                 painter.rect_filled(ruler, 3, palette.panel);
                 ui.painter().text(
@@ -613,51 +764,7 @@ impl Studio {
                     FontId::proportional(13.0),
                     palette.text,
                 );
-                let beat = beat_frames(self.session.bpm);
-                let step = if beat * f64::from(scale) < 10.0 { 4 } else { 1 };
-                let stride = step as f64 * beat;
-                let anchor = self.session.anchor as f64;
-                let first = ((origin as f64 - anchor) / stride).ceil() as i64;
-                let last =
-                    ((origin.saturating_add(visible) as f64 - anchor) / stride).floor() as i64;
-                for index in first..=last {
-                    let bx = x + (anchor + index as f64 * stride - origin as f64) as f32 * scale;
-                    let bar = index * step % 4 == 0;
-                    painter.line_segment(
-                        [pos2(bx, ruler.top()), pos2(bx, lanes.bottom())],
-                        Stroke::new(
-                            1.0_f32,
-                            if bar {
-                                grid_color
-                            } else {
-                                grid_color.gamma_multiply(0.58)
-                            },
-                        ),
-                    );
-                    if bar && stride * f64::from(scale) >= 16.0 {
-                        painter.text(
-                            pos2(bx + 5.0, ruler.top() + 3.0),
-                            Align2::LEFT_TOP,
-                            if index < 0 {
-                                "·".into()
-                            } else {
-                                (index * step / 4 + 1).to_string()
-                            },
-                            FontId::monospace(11.0),
-                            palette.muted,
-                        );
-                        if 4.0 * beat * f64::from(scale) >= 55.0 {
-                            let at = (anchor + index as f64 * stride).max(0.0) as usize;
-                            painter.text(
-                                pos2(bx + 5.0, ruler.bottom() - 3.0),
-                                Align2::LEFT_BOTTOM,
-                                time(at),
-                                FontId::monospace(10.0),
-                                palette.muted,
-                            );
-                        }
-                    }
-                }
+                paint_timeline_grid(&painter, axis, ruler, lanes.bottom(), &self.session, &palette);
 
                 let ruler_response = ui
                     .interact(ruler, ui.id().with("ruler"), Sense::click_and_drag())
@@ -690,6 +797,7 @@ impl Studio {
                 let pointer = ui.input(|i| i.pointer.interact_pos());
                 let mut range_row = None;
                 let layout = egui::Layout::top_down(egui::Align::Min);
+                let solo_active = self.session.solo_active();
                 for row in 0..count {
                     let y = lanes.top() + row as f32 * ROW;
                     let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
@@ -701,12 +809,16 @@ impl Studio {
                         continue;
                     }
                     let track = &self.session.tracks[row];
-                    let tint = color(track.color);
+                    let audible = track.is_audible(solo_active);
+                    let tint = if audible { color(track.color) } else { palette.inactive_track() };
+                    if !audible { painter.rect_filled(lane, 0, palette.inactive_track().gamma_multiply(0.18)); }
                     ui.painter().rect_filled(
                         header,
                         6,
                         if row == self.track {
                             palette.panel.lerp_to_gamma(tint, 0.18)
+                        } else if !audible {
+                            palette.canvas.lerp_to_gamma(palette.inactive_track(), 0.25)
                         } else {
                             palette.panel
                         },
@@ -748,8 +860,12 @@ impl Studio {
                                 .changed();
                         });
                         ui.horizontal(|ui| {
-                            if ui
-                                .selectable_label(fields.2, "M")
+                            let mute_color = Color32::from_rgb(174, 45, 50);
+                            let mute_button = if fields.2 {
+                                egui::Button::new(RichText::new("M").color(Color32::WHITE))
+                                    .fill(mute_color).stroke(Stroke::new(1.0_f32, mute_color))
+                            } else { egui::Button::new("M") };
+                            if ui.add(mute_button)
                                 .on_hover_text("Mute")
                                 .clicked()
                             {
@@ -839,7 +955,8 @@ impl Studio {
                         }
                         let active = self.selected == Some((row, index))
                             || self.group.contains(&(row, index));
-                        self.paint_clip(&painter, bounds, lane, scale, (row, index), active, false);
+                        self.paint_clip(&painter, bounds.intersect(lane), axis, (row, index), &palette,
+                            ClipAppearance { start: clip.start, selected: active, audible, moving: false });
 
                         if self.range_tool {
                             continue;
@@ -937,7 +1054,8 @@ impl Studio {
                             pos2(left, top + 8.0),
                             vec2((clip.length as f32 * scale).max(4.0), ROW - 16.0),
                         );
-                        self.paint_clip(&painter, bounds, lanes, scale, id, true, true);
+                        self.paint_clip(&painter, bounds.intersect(lanes), axis, id, &palette,
+                            ClipAppearance { start, selected: true, audible: self.session.tracks[row].is_audible(solo_active), moving: true });
                     }
                     if let Some(guide) = movement.guide {
                         let x = x_for_frame(guide);
@@ -1051,51 +1169,91 @@ impl Studio {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_clip(
         &self,
         painter: &egui::Painter,
-        bounds: Rect,
-        lane: Rect,
-        scale: f32,
+        shown: Rect,
+        axis: TimelineAxis,
         id: (usize, usize),
-        active: bool,
-        moving: bool,
+        palette: &Palette,
+        appearance: ClipAppearance,
     ) {
-        let palette = Palette::new(&self.preferences);
-        let shown = bounds.intersect(lane);
         if !shown.is_positive() {
             return;
         }
+        let ClipAppearance {
+            start,
+            selected,
+            audible,
+            moving,
+        } = appearance;
         let track = &self.session.tracks[id.0];
-        let tint = color(track.color);
+        let tint = if audible {
+            color(track.color)
+        } else {
+            palette.border
+        };
         let clip = self.clip(id);
-        let fill = if moving {
+        let fill = if !audible {
+            palette
+                .canvas
+                .lerp_to_gamma(palette.border, if selected { 0.42 } else { 0.30 })
+        } else if moving {
             palette.panel.lerp_to_gamma(tint, 0.35)
         } else {
-            tint.gamma_multiply(if active { 0.48 } else { 0.31 })
+            tint.gamma_multiply(if selected { 0.48 } else { 0.31 })
         };
         painter.rect_filled(shown, 5, fill);
         if let Some(file) = self.audio.get(&clip.path) {
-            let center = shown.center().y + 6.0;
-            let wave = if palette.dark && track.waveform == [30, 65, 110] {
+            let wave = if !audible {
+                palette.inactive_track()
+            } else if palette.dark && track.waveform == [30, 65, 110] {
                 tint.lerp_to_gamma(palette.text, 0.62)
             } else {
                 color(track.waveform)
             };
-            let mut pixel = shown.left().ceil();
-            let start = clip.offset;
-            let end = start + clip.length;
-            while pixel < shown.right() {
-                let a = (start + ((pixel - bounds.left()) / scale) as usize).min(end - 1);
-                let b =
-                    (start + ((pixel + 1.0 - bounds.left()) / scale) as usize).clamp(a + 1, end);
-                let height = (file.peak(a, b) * 28.0).max(0.5);
-                painter.line_segment(
-                    [pos2(pixel, center - height), pos2(pixel, center + height)],
-                    Stroke::new(1.0_f32, wave),
-                );
-                pixel += 1.0;
+            let wave_painter = painter.with_clip_rect(shown);
+            if axis.scale >= 1.0 {
+                let samples = axis.visible_samples(shown, start, clip.length);
+                for (channel, height_fraction) in [0.25, 0.75].into_iter().enumerate() {
+                    let y = shown.top() + 18.0 + height_fraction * (shown.height() - 18.0);
+                    let amplitude = (shown.height() - 18.0) / 4.0 - 2.0;
+                    wave_painter.line_segment(
+                        [pos2(shown.left(), y), pos2(shown.right(), y)],
+                        Stroke::new(1.0_f32, wave.gamma_multiply(0.27)),
+                    );
+                    let points: Vec<_> = samples
+                        .clone()
+                        .map(|frame| {
+                            let value = file.frames[clip.offset + frame - start][channel];
+                            pos2(axis.x(frame as f64), y - value * amplitude)
+                        })
+                        .collect();
+                    if axis.scale >= 3.0 || points.len() == 1 {
+                        for &point in &points {
+                            wave_painter.circle_filled(point, 1.6, wave);
+                        }
+                    }
+                    if points.len() > 1 {
+                        wave_painter.add(egui::Shape::line(points, Stroke::new(1.0_f32, wave)));
+                    }
+                }
+            } else {
+                let center = shown.center().y + 6.0;
+                let mut pixel = shown.left().ceil();
+                let end = start + clip.length;
+                while pixel < shown.right() {
+                    let a = (axis.frame(pixel).floor() as usize).clamp(start, end - 1);
+                    let b = (axis.frame(pixel + 1.0).ceil() as usize).clamp(a + 1, end);
+                    let height = (file.peak(clip.offset + a - start, clip.offset + b - start)
+                        * 28.0)
+                        .max(0.5);
+                    wave_painter.line_segment(
+                        [pos2(pixel, center - height), pos2(pixel, center + height)],
+                        Stroke::new(1.0_f32, wave),
+                    );
+                    pixel += 1.0;
+                }
             }
         }
         if shown.width() >= 34.0 {
@@ -1104,13 +1262,13 @@ impl Studio {
                 Align2::LEFT_TOP,
                 name(&clip.path),
                 FontId::proportional(12.0),
-                palette.text,
+                if audible { palette.text } else { palette.muted },
             );
         }
         painter.rect_stroke(
             shown,
             5,
-            Stroke::new(if active { 2.0_f32 } else { 1.0 }, tint),
+            Stroke::new(if selected { 2.0_f32 } else { 1.0 }, tint),
             StrokeKind::Inside,
         );
     }
@@ -1394,5 +1552,24 @@ mod tests {
         assert_eq!(studio.session.tracks.len(), 2);
         assert_eq!(studio.session.tracks[1].clips[0].start, 100_000);
         Ok(())
+    }
+    #[test]
+    fn sample_view_keeps_adjacent_samples_distinct_near_the_end_of_a_long_project() {
+        let start = MAX_FRAMES - 20;
+        let axis = TimelineAxis {
+            left: 210.0,
+            start,
+            scale: 12.0,
+        };
+        let bounds = Rect::from_min_max(pos2(234.0, 0.0), pos2(258.0, 80.0));
+        assert_eq!(
+            axis.visible_samples(bounds, start, 20),
+            start + 1..start + 5
+        );
+        assert_eq!(
+            axis.x((start + 3) as f64) - axis.x((start + 2) as f64),
+            12.0
+        );
+        assert_eq!(axis.frame(246.0) as usize, start + 3);
     }
 }

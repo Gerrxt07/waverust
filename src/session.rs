@@ -101,6 +101,10 @@ pub struct Track {
 }
 
 impl Track {
+    pub fn is_audible(&self, solo_active: bool) -> bool {
+        !self.mute && (!solo_active || self.solo)
+    }
+
     pub fn new(name: String, index: usize) -> Self {
         Self {
             name,
@@ -135,6 +139,10 @@ impl Default for Session {
 }
 
 impl Session {
+    pub fn solo_active(&self) -> bool {
+        self.tracks.iter().any(|track| track.solo)
+    }
+
     pub fn end(&self) -> usize {
         self.tracks
             .iter()
@@ -179,11 +187,11 @@ pub struct Mix {
 
 impl Mix {
     pub fn new(session: &Session, audio: &Library) -> Self {
-        let solo = session.tracks.iter().any(|t| t.solo);
+        let solo = session.solo_active();
         let voices = session
             .tracks
             .iter()
-            .filter(|t| !t.mute && (!solo || t.solo))
+            .filter(|track| track.is_audible(solo))
             .flat_map(|t| {
                 t.clips.iter().filter_map(|clip| {
                     Some(Voice {
@@ -257,5 +265,35 @@ mod tests {
         session.tracks[0].mute = true;
         Mix::new(&session, &audio).render(0, &mut after);
         assert_eq!(after, [[0.0; 2]; 5]);
+    }
+    #[test]
+    fn multiple_solo_tracks_stay_audible_and_explicit_mute_takes_precedence() {
+        let path = PathBuf::from("mix.wav");
+        let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.125; 2]])))]);
+        let mut session = Session::default();
+        for row in 0..3 {
+            let mut track = Track::new(format!("Track {row}"), row);
+            track.clips.push(Clip {
+                path: path.clone(),
+                start: 0,
+                offset: 0,
+                length: 1,
+            });
+            session.tracks.push(track);
+        }
+        let mix_sample = |session: &Session| {
+            let mut output = [[0.0; 2]];
+            Mix::new(session, &audio).render(0, &mut output);
+            output[0][0]
+        };
+        assert_eq!(mix_sample(&session), 0.375);
+        session.tracks[0].solo = true;
+        assert_eq!(mix_sample(&session), 0.125);
+        session.tracks[1].solo = true;
+        assert_eq!(mix_sample(&session), 0.25);
+        assert!(!session.tracks[2].is_audible(session.solo_active()));
+        session.tracks[0].mute = true;
+        assert!(!session.tracks[0].is_audible(session.solo_active()));
+        assert_eq!(mix_sample(&session), 0.125);
     }
 }

@@ -33,6 +33,7 @@ pub enum Action {
     Preview,
     ZoomIn,
     ZoomOut,
+    ZoomFit,
     Cut,
     Crop,
     RippleDelete,
@@ -49,7 +50,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::Import,
         Self::Open,
         Self::Save,
@@ -78,6 +79,7 @@ impl Action {
         Self::Preview,
         Self::ZoomIn,
         Self::ZoomOut,
+        Self::ZoomFit,
         Self::Cut,
         Self::Crop,
         Self::RippleDelete,
@@ -123,6 +125,7 @@ impl Action {
             Self::Preview => "Preview selected sample",
             Self::ZoomIn => "Zoom in",
             Self::ZoomOut => "Zoom out",
+            Self::ZoomFit => "Fit selection or project",
             Self::Cut => "Cut selection",
             Self::Crop => "Keep selected range",
             Self::RippleDelete => "Ripple delete range",
