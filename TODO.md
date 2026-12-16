@@ -41,19 +41,7 @@
 - [ ] Keep playback and offline rendering consistent.
 - [ ] Add audio engine performance and latency benchmarks.
 
-## 3. Native wxDragon interface
-
-- [ ] Port the editor shell to wxDragon from the existing native prototype.
-- [ ] Port the timeline, sample library, themes and keyboard settings.
-- [ ] Port native menus, toolbars and status indicators.
-- [ ] Implement custom timeline and waveform drawing.
-- [ ] Implement high-DPI and Retina display support.
-- [ ] Verify playback, file drops, editing and project round trips on Apple Silicon and Windows.
-- [ ] Switch the default interface to wxDragon after feature parity is achieved.
-- [ ] Remove egui and eframe after completing the migration.
-- [ ] Evaluate `wgpu` only if profiling identifies a significant rendering bottleneck that requires GPU acceleration.
-
-## 4. Editor and workflow
+## 3. Editor and workflow
 
 - [ ] Remove the separate Beat Maker mode and its UI.
 - [ ] Keep the audio timeline as the main editing workspace.
@@ -81,7 +69,7 @@
 - [ ] Add optional automatic crossfades for overlapping clips.
 - [ ] Add adjustable fade handles directly to clips.
 
-## 5. Audio recording
+## 4. Audio recording
 
 - [ ] Implement microphone recording using CPAL input streams.
 - [ ] Add input device selection.
@@ -100,7 +88,7 @@
 - [ ] Handle recording permissions on macOS.
 - [ ] Recover incomplete recordings where possible.
 
-## 6. Mixing and audio levels
+## 5. Mixing and audio levels
 
 - [ ] Add a master volume slider ranging from −60 dB to 0 dB.
 - [ ] Update master playback volume continuously while adjusting the slider.
@@ -119,7 +107,7 @@
 - [ ] Add short gain ramps to prevent clicks during sudden parameter changes.
 - [ ] Define whether master gain affects monitoring, export or both.
 
-## 7. DSP and audio effects
+## 6. DSP and audio effects
 
 - [ ] Implement a modular DSP processing interface.
 - [ ] Keep audio effects non-destructive wherever possible.
@@ -157,7 +145,7 @@
 - [ ] Evaluate FFT-based onset detection if it improves accuracy.
 - [ ] Add optional spectral visualization.
 
-## 8. Waveform rendering and performance
+## 7. Waveform rendering and performance
 
 - [ ] Preserve sample-accurate waveform rendering.
 - [ ] Implement multi-resolution waveform peak caches.
@@ -175,7 +163,7 @@
 - [ ] Reevaluate the current 30-minute arrangement and 60-minute source-audio limits.
 - [ ] Benchmark large projects containing many tracks and clips.
 
-## 9. Project format and storage
+## 8. Project format and storage
 
 - [ ] Retain the custom `.wave` project format.
 - [ ] Introduce explicit project schema migrations.
@@ -192,7 +180,7 @@
 - [ ] Validate project files before loading audio resources.
 - [ ] Verify compatibility with projects created by earlier WaveRust versions.
 
-## 10. Import and export
+## 9. Import and export
 
 - [ ] Preserve existing WAV, MP3, FLAC, Ogg Vorbis and AAC import support.
 - [ ] Add audio metadata extraction.
@@ -209,7 +197,7 @@
 - [ ] Add clipping warnings before export.
 - [ ] Keep offline rendering independent of the selected playback device.
 
-## 11. Undo and redo
+## 10. Undo and redo
 
 - [ ] Preserve existing undo and redo functionality during refactoring.
 - [ ] Move history management into the core editing architecture.
@@ -219,7 +207,7 @@
 - [ ] Ensure effects, recordings and mixer changes support undo and redo.
 - [ ] Test undo and redo across track reordering and clip movement.
 
-## 12. Testing and quality assurance
+## 11. Testing and quality assurance
 
 - [ ] Preserve existing automated tests.
 - [ ] Add independent unit tests for every workspace crate.
@@ -237,7 +225,7 @@
 - [ ] Run `cargo test --workspace --locked`.
 - [ ] Audit dependency licenses and security vulnerabilities.
 
-## 13. Future optional features
+## 12. Future optional features
 
 - [ ] Evaluate time stretching without changing pitch.
 - [ ] Evaluate pitch shifting without changing duration.
