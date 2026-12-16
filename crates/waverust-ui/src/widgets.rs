@@ -191,13 +191,18 @@ pub fn mini_badge(
             palette.text,
         )
     };
-    ui.add_sized(
-        [19.0, 16.0],
-        egui::Button::new(RichText::new(letter).color(text_color).strong().size(11.0))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(CornerRadius::same(RADIUS_SM as u8)),
-    )
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+        ui.add(
+            egui::Button::new(RichText::new(letter).color(text_color).strong().size(11.0))
+                .small()
+                .min_size(vec2(19.0, 16.0))
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(CornerRadius::same(RADIUS_SM as u8)),
+        )
+    })
+    .inner
     .on_hover_text(hint)
 }
 
