@@ -1,0 +1,8 @@
+[package]
+name = "waverust-wxdragon-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wxdragon = { version = "=0.9.25", default-features = false }
