@@ -22,6 +22,40 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     palette.card_frame().show(ui, |ui| {
+                        ui.label(RichText::new("Audio output").strong().size(13.0));
+                        let device = &mut studio.preferences.output_device;
+                        egui::ComboBox::from_id_salt("output_device")
+                            .selected_text(device.as_deref().unwrap_or("System default"))
+                            .show_ui(ui, |ui| {
+                                changed |= ui.selectable_value(device, None, "System default").changed();
+                                match waverust_audio::Output::devices() {
+                                    Ok(devices) => {
+                                        for name in devices {
+                                            changed |= ui.selectable_value(device, Some(name.clone()), name).changed();
+                                        }
+                                    }
+                                    Err(error) => { ui.label(error.to_string()); }
+                                }
+                            });
+                        let buffer = &mut studio.preferences.audio_buffer_frames;
+                        egui::ComboBox::from_id_salt("audio_buffer")
+                            .selected_text(buffer.map_or_else(|| "Default buffer size".into(), |frames| format!("{frames} frames")))
+                            .show_ui(ui, |ui| {
+                                changed |= ui.selectable_value(buffer, None, "Default buffer size").changed();
+                                for frames in [64, 128, 256, 512, 1024, 2048, 4096] {
+                                    changed |= ui.selectable_value(buffer, Some(frames), format!("{frames} frames")).changed();
+                                }
+                            });
+                        changed |= checkbox(
+                            ui,
+                            &palette,
+                            &mut studio.preferences.loop_playback,
+                            "Loop playback",
+                        )
+                        .changed();
+                    });
+
+                    palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Timeline").strong().size(13.0));
                         ui.add_space(4.0);
                         ui.horizontal(|ui| {

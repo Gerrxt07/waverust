@@ -4,7 +4,10 @@ use waverust_core::{Audio, Clip, Library, SAMPLE_RATE, Session, Track};
 
 const ITERATIONS: usize = 10_000;
 
-fn main() {
+fn main() -> waverust_audio::Result<()> {
+    if std::env::args().any(|arg| arg == "--device") {
+        return device_latency();
+    }
     let path = PathBuf::from("benchmark.wav");
     let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.01; 2]; BLOCK])))]);
     let budget = BLOCK as f64 / f64::from(SAMPLE_RATE);
@@ -40,4 +43,41 @@ fn main() {
             100.0 * p99 / budget,
         );
     }
+    Ok(())
+}
+
+fn device_latency() -> waverust_audio::Result<()> {
+    use std::{thread, time::Duration};
+    use waverust_audio::{AudioEngine, Output};
+
+    let path = PathBuf::from("silent.wav");
+    let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.0; 2]; BLOCK])))]);
+    let mut track = Track::new("Silent benchmark".into(), 0);
+    track.clips.push(Clip::new(path, 0, 0, BLOCK));
+    let mix = Mix::new(&Session::with_tracks(vec![track]), &audio);
+    let mut output = Output::open()?;
+    let started = Instant::now();
+    output.play(mix, 0, true);
+    let first_callback = loop {
+        if let Some(error) = output.take_error() {
+            return Err(error.into());
+        }
+        if output.position().is_some_and(|position| position > 0) {
+            break started.elapsed();
+        }
+        if started.elapsed() > Duration::from_secs(2) {
+            return Err("No device audio callback within two seconds".into());
+        }
+        thread::sleep(Duration::from_millis(1));
+    };
+    thread::sleep(Duration::from_millis(500));
+    if let Some(error) = output.take_error() {
+        return Err(error.into());
+    }
+    let stats = output.stats().ok_or("No device statistics")?;
+    println!(
+        "Device | first callback within {first_callback:?} | max reported device lead {:?} | {} underrun callbacks",
+        stats.max_device_lead, stats.underrun_callbacks,
+    );
+    Ok(())
 }

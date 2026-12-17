@@ -27,6 +27,31 @@ Choose **Settings › Appearance › Theme** to switch between Light and Dark. E
 
 Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 30 minutes. A project can load up to 60 minutes of source audio in total. Tempo detection estimates a steady beat across up to two minutes, then refines the period between analysis steps to reduce grid drift. The grid moves when BPM changes and clip audio keeps its original speed.
 
+## Audio engine
+
+In **Settings → Audio output**, choose a device, select the system default or a fixed
+buffer size, and enable loop playback. If a device disconnects, reconnect it or
+choose another device, then start playback again.
+
+Playback and WAV export share the 48 kHz stereo project mix. Symphonia reads
+WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4 containers. Mono imports are copied to
+both channels. Rubato converts other sample rates to the project rate.
+The storage API offers fast and high-quality conversion and returns the original
+rate, channel count, title and artist when available. Hound writes 16-bit stereo WAV.
+
+The CPAL capture API provides mono/stereo input frames and tracks dropped frames.
+Recording controls and disk recording are tracked separately in the roadmap.
+
+```sh
+cargo bench -p waverust-audio --bench mix --locked
+cargo bench -p waverust-audio --bench mix --locked -- --device
+```
+
+The first command measures median and p99 mixer render time per 512-frame block.
+The second plays silence on the default output and reports time to the first
+callback, CPAL's callback-to-device timing estimate, and underrun callbacks.
+The device timing estimate excludes the mixer queue and is not end-to-end latency.
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

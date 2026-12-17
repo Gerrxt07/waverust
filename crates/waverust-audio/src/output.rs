@@ -1,91 +1,426 @@
 use crate::mix::Mix;
-use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
+use cpal::{
+    Device, FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+};
+use rtrb::{Consumer, Producer, RingBuffer};
 use std::error::Error;
-use std::sync::mpsc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
+};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use waverust_core::{Frame, SAMPLE_RATE};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 pub const BLOCK: usize = 512;
 
-/// Abstraction over real-time audio playback and transport state for decoupling and headless tests.
 pub trait AudioEngine {
+    fn configure(&mut self, _device: Option<&str>, _buffer_frames: Option<u32>) {}
     fn play(&mut self, mix: Mix, start: usize, looped: bool);
     fn update_loop(&self, mix: Mix);
     fn position(&self) -> Option<usize>;
+    fn take_error(&mut self) -> Option<String> {
+        None
+    }
     fn stop(&mut self);
 }
 
+#[derive(Default)]
 pub struct Output {
-    stream: OutputStream,
-    transport: Option<Sink>,
-    loop_updates: Option<mpsc::Sender<Mix>>,
+    device: Option<String>,
+    buffer_frames: Option<u32>,
+    transport: Option<Transport>,
+    error: Option<String>,
+}
+
+/// Observed device callback timing and starvation for the current transport.
+pub struct OutputStats {
+    pub underrun_callbacks: usize,
+    pub max_device_lead: Duration,
 }
 
 impl Output {
     pub fn open() -> Result<Self> {
-        Ok(Self {
-            stream: OutputStreamBuilder::open_default_stream()?,
-            transport: None,
-            loop_updates: None,
+        Ok(Self::default())
+    }
+
+    pub fn stats(&self) -> Option<OutputStats> {
+        let state = &self.transport.as_ref()?.state;
+        Some(OutputStats {
+            underrun_callbacks: state.underruns.load(Ordering::Relaxed),
+            max_device_lead: Duration::from_micros(state.max_lead_us.load(Ordering::Relaxed) as u64),
         })
     }
 
-    pub fn play(&mut self, mix: Mix, start: usize, looped: bool) {
-        let updates = if looped {
-            let (send, receive) = mpsc::channel();
-            self.loop_updates = Some(send);
-            Some(receive)
-        } else {
-            self.loop_updates = None;
-            None
-        };
-        let sink = Sink::connect_new(self.stream.mixer());
-        sink.append(RenderSource {
-            mix,
-            start,
-            frame: start,
-            updates,
-            channel: 0,
-            block: [[0.0; 2]; BLOCK],
-        });
-        self.transport = Some(sink);
-    }
-
-    pub fn update_loop(&self, mix: Mix) {
-        if let Some(send) = &self.loop_updates {
-            let _ = send.send(mix);
-        }
-    }
-
-    pub fn position(&self) -> Option<usize> {
-        self.transport.as_ref().and_then(|sink| {
-            (!sink.empty())
-                .then(|| (sink.get_pos().as_secs_f64() * f64::from(SAMPLE_RATE)) as usize)
-        })
-    }
-
-    pub fn stop(&mut self) {
-        self.transport = None;
-        self.loop_updates = None;
+    pub fn devices() -> Result<Vec<String>> {
+        let mut names: Vec<_> = cpal::default_host()
+            .output_devices()?
+            .filter_map(|device| device.name().ok())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        Ok(names)
     }
 }
 
 impl AudioEngine for Output {
+    fn configure(&mut self, device: Option<&str>, buffer_frames: Option<u32>) {
+        if self.device.as_deref() != device {
+            self.device = device.map(str::to_owned);
+        }
+        self.buffer_frames = buffer_frames;
+    }
+
     fn play(&mut self, mix: Mix, start: usize, looped: bool) {
-        Self::play(self, mix, start, looped);
+        self.stop();
+        self.error = None;
+        match Transport::open(
+            self.device.as_deref(),
+            self.buffer_frames,
+            mix,
+            start,
+            looped,
+        ) {
+            Ok(transport) => self.transport = Some(transport),
+            Err(error) => self.error = Some(error.to_string()),
+        }
     }
 
     fn update_loop(&self, mix: Mix) {
-        Self::update_loop(self, mix);
+        if let Some(transport) = &self.transport
+            && transport.looped
+        {
+            let _ = transport.updates.send(mix);
+        }
     }
 
     fn position(&self) -> Option<usize> {
-        Self::position(self)
+        let transport = self.transport.as_ref()?;
+        if transport.state.ended.load(Ordering::Acquire)
+            || transport.state.failed.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        let frames = transport.state.consumed.load(Ordering::Relaxed) as u64;
+        Some((frames * u64::from(SAMPLE_RATE) / u64::from(transport.rate)) as usize)
+    }
+
+    fn take_error(&mut self) -> Option<String> {
+        if self
+            .transport
+            .as_ref()
+            .is_some_and(|transport| transport.state.failed.load(Ordering::Acquire))
+        {
+            self.stop();
+            return Some("Audio device disconnected or its configuration changed. Start playback to reopen it.".into());
+        }
+        self.error.take()
     }
 
     fn stop(&mut self) {
-        Self::stop(self);
+        self.transport = None;
+    }
+}
+
+#[derive(Default)]
+struct StreamState {
+    stop: AtomicBool,
+    failed: AtomicBool,
+    done: AtomicBool,
+    ended: AtomicBool,
+    consumed: AtomicUsize,
+    underruns: AtomicUsize,
+    max_lead_us: AtomicUsize,
+}
+
+struct Transport {
+    stream: Option<Stream>,
+    state: Arc<StreamState>,
+    worker: Option<JoinHandle<()>>,
+    updates: mpsc::Sender<Mix>,
+    rate: u32,
+    looped: bool,
+}
+
+impl Transport {
+    fn open(
+        name: Option<&str>,
+        buffer: Option<u32>,
+        mix: Mix,
+        start: usize,
+        looped: bool,
+    ) -> Result<Self> {
+        let host = cpal::default_host();
+        let device = if let Some(name) = name {
+            host.output_devices()?
+                .find(|device| device.name().as_deref().ok() == Some(name))
+                .ok_or("Selected output device is unavailable")?
+        } else {
+            host.default_output_device()
+                .ok_or("No default output device")?
+        };
+        let default = device.default_output_config()?;
+        let supported = if default.sample_rate().0 == SAMPLE_RATE {
+            default
+        } else {
+            device
+                .supported_output_configs()
+                .ok()
+                .and_then(|configs| {
+                    configs
+                        .filter(|range| {
+                            range.channels() == default.channels()
+                                && range.sample_format() == default.sample_format()
+                        })
+                        .find_map(|range| range.try_with_sample_rate(cpal::SampleRate(SAMPLE_RATE)))
+                })
+                .unwrap_or(default)
+        };
+        let mut config = supported.config();
+        if let Some(frames) = buffer {
+            config.buffer_size = cpal::BufferSize::Fixed(frames.clamp(64, 4096));
+        }
+        let rate = config.sample_rate.0;
+        if rate == 0 || config.channels == 0 {
+            return Err("Invalid output stream configuration".into());
+        }
+        let capacity = match config.buffer_size {
+            cpal::BufferSize::Fixed(frames) => (frames as usize * 2).max(BLOCK),
+            cpal::BufferSize::Default => BLOCK * 4,
+        };
+        let (mut producer, consumer) = RingBuffer::new(capacity);
+        let state = Arc::new(StreamState::default());
+        let (updates, receiver) = mpsc::channel();
+        let mut render = Render::new(mix, start, looped, receiver, rate);
+        fill(&mut producer, &mut render, &state);
+        let stream = output_stream(
+            &device,
+            &config,
+            supported.sample_format(),
+            consumer,
+            &state,
+        )?;
+        let worker_state = Arc::clone(&state);
+        let worker = thread::Builder::new()
+            .name("waverust-render".into())
+            .spawn(move || {
+                while !worker_state.stop.load(Ordering::Acquire)
+                    && !worker_state.failed.load(Ordering::Acquire)
+                    && !worker_state.done.load(Ordering::Acquire)
+                {
+                    fill(&mut producer, &mut render, &worker_state);
+                    thread::sleep(Duration::from_micros(500));
+                }
+            })?;
+        let transport = Self {
+            stream: Some(stream),
+            state,
+            worker: Some(worker),
+            updates,
+            rate,
+            looped,
+        };
+        if let Some(stream) = &transport.stream {
+            stream.play()?;
+        }
+        Ok(transport)
+    }
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        self.state.stop.store(true, Ordering::Release);
+        drop(self.stream.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn fill(producer: &mut Producer<Frame>, render: &mut Render, state: &StreamState) {
+    for _ in 0..producer.slots() {
+        let Some(frame) = render.next() else {
+            state.done.store(true, Ordering::Release);
+            break;
+        };
+        let _ = producer.push(frame);
+    }
+}
+
+fn output_stream(
+    device: &Device,
+    config: &StreamConfig,
+    format: SampleFormat,
+    consumer: Consumer<Frame>,
+    state: &Arc<StreamState>,
+) -> Result<Stream> {
+    macro_rules! stream {
+        ($sample:ty) => {
+            build_output::<$sample>(device, config, consumer, state)
+        };
+    }
+    match format {
+        SampleFormat::F32 => stream!(f32),
+        SampleFormat::F64 => stream!(f64),
+        SampleFormat::I8 => stream!(i8),
+        SampleFormat::I16 => stream!(i16),
+        SampleFormat::I24 => stream!(cpal::I24),
+        SampleFormat::I32 => stream!(i32),
+        SampleFormat::I64 => stream!(i64),
+        SampleFormat::U8 => stream!(u8),
+        SampleFormat::U16 => stream!(u16),
+        SampleFormat::U32 => stream!(u32),
+        SampleFormat::U64 => stream!(u64),
+        _ => Err("Unsupported output sample format".into()),
+    }
+}
+
+fn build_output<T: SizedSample + FromSample<f32>>(
+    device: &Device,
+    config: &StreamConfig,
+    mut consumer: Consumer<Frame>,
+    state: &Arc<StreamState>,
+) -> Result<Stream> {
+    let channels = usize::from(config.channels);
+    let status = Arc::clone(state);
+    let error = Arc::clone(state);
+    Ok(device.build_output_stream(
+        config,
+        move |data: &mut [T], info| {
+            let time = info.timestamp();
+            if let Some(lead) = time.playback.duration_since(&time.callback) {
+                status.max_lead_us.fetch_max(
+                    lead.as_micros().min(usize::MAX as u128) as usize,
+                    Ordering::Relaxed,
+                );
+            }
+            let mut consumed = 0;
+            let mut missed = false;
+            for out in data.chunks_mut(channels) {
+                let frame = match consumer.pop() {
+                    Ok(frame) => {
+                        consumed += 1;
+                        frame
+                    }
+                    Err(_) if status.done.load(Ordering::Acquire) => {
+                        // The producer may have written its last frame after the first pop.
+                        if let Ok(frame) = consumer.pop() {
+                            consumed += 1;
+                            frame
+                        } else {
+                            status.ended.store(true, Ordering::Release);
+                            [0.0; 2]
+                        }
+                    }
+                    Err(_) => {
+                        missed = true;
+                        [0.0; 2]
+                    }
+                };
+                if let [mono] = out {
+                    *mono = T::from_sample((frame[0] + frame[1]) * 0.5);
+                } else {
+                    for (sample, value) in out
+                        .iter_mut()
+                        .zip(frame.into_iter().chain(std::iter::repeat(0.0)))
+                    {
+                        *sample = T::from_sample(value);
+                    }
+                }
+            }
+            status.consumed.fetch_add(consumed, Ordering::Relaxed);
+            if missed {
+                status.underruns.fetch_add(1, Ordering::Relaxed);
+            }
+        },
+        move |_| {
+            error.failed.store(true, Ordering::Release);
+        },
+        None,
+    )?)
+}
+
+// The producer owns the mix and all render state. Device callbacks only consume frames.
+struct Render {
+    mix: Mix,
+    frame: usize,
+    looped: bool,
+    updates: mpsc::Receiver<Mix>,
+    block: [Frame; BLOCK],
+    offset: usize,
+    valid: usize,
+    rate: u32,
+    phase: u64,
+    left: Option<Frame>,
+    right: Option<Frame>,
+}
+
+impl Render {
+    fn new(mix: Mix, start: usize, looped: bool, updates: mpsc::Receiver<Mix>, rate: u32) -> Self {
+        Self {
+            mix,
+            frame: start,
+            looped,
+            updates,
+            block: [[0.0; 2]; BLOCK],
+            offset: 0,
+            valid: 0,
+            rate,
+            phase: 0,
+            left: None,
+            right: None,
+        }
+    }
+
+    fn project_frame(&mut self) -> Option<Frame> {
+        if self.offset == self.valid {
+            if self.looped
+                && let Some(mix) = self.updates.try_iter().last()
+            {
+                self.mix = mix;
+            }
+            if self.frame >= self.mix.end {
+                if !self.looped || self.mix.end == 0 {
+                    return None;
+                }
+                self.frame %= self.mix.end;
+            }
+            self.valid = BLOCK.min(self.mix.end - self.frame);
+            self.mix.render(self.frame, &mut self.block[..self.valid]);
+            self.frame += self.valid;
+            self.offset = 0;
+        }
+        let frame = self.block[self.offset];
+        self.offset += 1;
+        Some(frame)
+    }
+}
+
+impl Iterator for Render {
+    type Item = Frame;
+
+    fn next(&mut self) -> Option<Frame> {
+        if self.rate == SAMPLE_RATE {
+            return self.project_frame();
+        }
+        if self.left.is_none() && self.phase == 0 {
+            self.left = self.project_frame();
+            self.right = self.project_frame();
+        }
+        let left = self.left?;
+        let right = self.right.unwrap_or(left);
+        let weight = self.phase as f32 / self.rate as f32;
+        let frame = std::array::from_fn(|i| left[i] + (right[i] - left[i]) * weight);
+        self.phase += u64::from(SAMPLE_RATE);
+        while self.phase >= u64::from(self.rate) {
+            self.phase -= u64::from(self.rate);
+            self.left = self.right;
+            self.right = self.project_frame();
+        }
+        Some(frame)
     }
 }
 
@@ -106,7 +441,7 @@ impl NullOutput {
             return;
         }
         if self.looped && self.end > 0 {
-            self.cursor_offset = (self.cursor_offset + frames) % self.end;
+            self.cursor_offset = self.cursor_offset.saturating_add(frames);
         } else if self.start + self.cursor_offset + frames >= self.end {
             self.playing = false;
             self.cursor_offset = 0;
@@ -140,71 +475,32 @@ impl AudioEngine for NullOutput {
     }
 }
 
-struct RenderSource {
-    mix: Mix,
-    start: usize,
-    frame: usize,
-    channel: usize,
-    updates: Option<mpsc::Receiver<Mix>>,
-    block: [Frame; BLOCK],
-}
-
-impl Iterator for RenderSource {
-    type Item = f32;
-
-    fn next(&mut self) -> Option<f32> {
-        if self.frame >= self.mix.end {
-            if self.updates.is_none() || self.mix.end == 0 {
-                return None;
-            }
-            self.frame = 0;
-            self.start = 0;
-        }
-        let mut index = (self.frame - self.start) % BLOCK;
-        if index == 0 && self.channel == 0 {
-            if let Some(mix) = self
-                .updates
-                .as_ref()
-                .and_then(|updates| updates.try_iter().last())
-            {
-                self.mix = mix;
-                self.frame %= self.mix.end;
-                self.start = self.frame;
-                index = 0;
-            }
-            self.mix.render(self.frame, &mut self.block);
-        }
-        let sample = self.block[index][self.channel];
-        self.channel ^= 1;
-        if self.channel == 0 {
-            self.frame += 1;
-        }
-        Some(sample)
-    }
-}
-
-impl Source for RenderSource {
-    fn current_span_len(&self) -> Option<usize> {
-        None
-    }
-    fn channels(&self) -> u16 {
-        2
-    }
-    fn sample_rate(&self) -> u32 {
-        SAMPLE_RATE
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        self.updates.is_none().then(|| {
-            Duration::from_secs_f64((self.mix.end - self.start) as f64 / f64::from(SAMPLE_RATE))
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use waverust_core::{Library, Pattern, built_in};
+
+    #[test]
+    fn transport_starts_at_exact_sample_and_matches_offline_mix() {
+        use waverust_core::{Audio, Clip, Session, Track};
+        let path = "tone.wav".into();
+        let data = (0..BLOCK + 23)
+            .map(|index| [index as f32 / 1024.0, -0.5])
+            .collect();
+        let audio = Library::from([(path, Arc::new(Audio::new(data)))]);
+        let mut track = Track::new("Tone".into(), 0);
+        track
+            .clips
+            .push(Clip::new("tone.wav".into(), 4, 0, BLOCK + 23));
+        let mix = Mix::new(&Session::with_tracks(vec![track]), &audio);
+        let start = 7;
+        let mut offline = vec![[0.0; 2]; mix.end - start];
+        mix.render(start, &mut offline);
+        let (_send, receive) = mpsc::channel();
+        let playback: Vec<_> = Render::new(mix, start, false, receive, SAMPLE_RATE).collect();
+        assert_eq!(playback, offline);
+    }
 
     #[test]
     fn sequencer_loop_matches_its_first_block_after_wrapping() {
@@ -218,16 +514,9 @@ mod tests {
             lanes: vec![lane],
         };
         let mix = Mix::audition(&pattern, &audio, 120.0);
-        let len = mix.end * 2;
+        let len = mix.end;
         let (_send, receive) = mpsc::channel();
-        let mut source = RenderSource {
-            mix,
-            start: 0,
-            frame: 0,
-            updates: Some(receive),
-            channel: 0,
-            block: [[0.0; 2]; BLOCK],
-        };
+        let mut source = Render::new(mix, 0, true, receive, SAMPLE_RATE);
         let first = source.by_ref().take(32).collect::<Vec<_>>();
         let second = source.skip(len - 32).take(32).collect::<Vec<_>>();
         assert_eq!(first, second);

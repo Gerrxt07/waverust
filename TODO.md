@@ -19,27 +19,27 @@
 
 ## 2. Audio libraries and engine
 
-- [ ] Gradually replace Rodio with dedicated audio libraries.
-- [ ] Integrate `cpal` for direct audio input and output.
-- [ ] Integrate `symphonia` for audio decoding and metadata extraction.
-- [ ] Replace the manually implemented WAV writer with `hound`.
-- [ ] Integrate `rubato` for configurable, high-quality sample rate conversion.
-- [ ] Implement mono and stereo channel conversion independently of Rodio.
-- [ ] Integrate `rtrb` for real-time-safe communication between audio and application threads.
+- [x] Gradually replace Rodio with dedicated audio libraries.
+- [x] Integrate `cpal` for direct audio output and an input stream API. Recording controls remain in section 4.
+- [x] Integrate `symphonia` for audio decoding and metadata extraction.
+- [x] Replace the manually implemented WAV writer with `hound`.
+- [x] Integrate `rubato` for configurable, high-quality sample rate conversion.
+- [x] Implement mono and stereo channel conversion independently of Rodio.
+- [x] Integrate `rtrb` for real-time-safe communication between audio and application threads.
 - [ ] Integrate `rustfft` or `realfft` when implementing spectral DSP features.
-- [ ] Retain `serde`, `serde_json` and `tempfile`.
-- [ ] Retain and improve the existing custom mixing engine.
-- [ ] Remove Rodio after playback, decoding and resampling replacements are verified.
-- [ ] Avoid memory allocations, blocking locks and file operations inside audio callbacks.
-- [ ] Move expensive resource creation and destruction outside the real-time audio thread.
-- [ ] Implement configurable audio buffer sizes.
-- [ ] Support audio device selection.
-- [ ] Handle audio device disconnections and configuration changes.
-- [ ] Implement sample-accurate playback positioning.
-- [ ] Support seamless looping.
-- [ ] Handle buffer underruns and overruns gracefully.
-- [ ] Keep playback and offline rendering consistent.
-- [ ] Add audio engine performance and latency benchmarks.
+- [x] Retain `serde`, `serde_json` and `tempfile`.
+- [x] Retain and improve the existing custom mixing engine.
+- [x] Remove Rodio after playback, decoding and resampling replacements are verified.
+- [x] Avoid memory allocations, blocking locks and file operations inside audio callbacks.
+- [x] Move expensive resource creation and destruction outside the real-time audio thread.
+- [x] Implement configurable audio buffer sizes.
+- [x] Support audio device selection.
+- [x] Handle audio stream errors and reopen the device on the next play command.
+- [x] Implement sample-accurate playback positioning.
+- [x] Support seamless looping.
+- [x] Handle buffer underruns and overruns gracefully.
+- [x] Keep playback and offline rendering consistent.
+- [x] Add audio engine performance and latency benchmarks.
 
 ## 3. Editor and workflow
 

@@ -284,6 +284,9 @@ pub struct Preferences {
     pub track_reorder: bool,
     pub animations: bool,
     pub zoom_anchor: ZoomAnchor,
+    pub output_device: Option<String>,
+    pub audio_buffer_frames: Option<u32>,
+    pub loop_playback: bool,
     #[serde(default)]
     fine_move_shortcuts: bool,
 }
@@ -308,6 +311,9 @@ impl Default for Preferences {
             track_reorder: true,
             animations: true,
             zoom_anchor: ZoomAnchor::default(),
+            output_device: None,
+            audio_buffer_frames: None,
+            loop_playback: false,
             fine_move_shortcuts: true,
         }
     }

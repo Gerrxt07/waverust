@@ -27,12 +27,26 @@ impl Studio {
     }
 
     pub fn poll(&mut self) {
+        if let Some(error) = self.output.as_deref_mut().and_then(AudioEngine::take_error) {
+            self.playing = false;
+            self.events.push(AppEvent::AudioError(error.clone()));
+            self.set_status(error);
+        }
         if self.playing {
+            let end = self.session.end();
             if let Some(position) = self.output.as_deref().and_then(AudioEngine::position) {
-                self.cursor = (self.playback_start + position).min(self.session.end());
+                let frame = self.playback_start.saturating_add(position);
+                self.cursor = if self.preferences.loop_playback && end > 0 {
+                    frame % end
+                } else {
+                    frame.min(end)
+                };
             } else {
                 self.playing = false;
-                self.cursor = self.session.end();
+                self.cursor = end;
+                if let Some(output) = self.output.as_deref_mut() {
+                    output.stop();
+                }
             }
         }
         let Some(rx) = &self.pending else { return };
@@ -139,8 +153,18 @@ impl Studio {
         let start = self.cursor;
         let mix =
             Mix::new_with_crossfade(&self.session, &self.audio, self.preferences.auto_crossfade);
+        let device = self.preferences.output_device.clone();
+        let buffer = self.preferences.audio_buffer_frames;
+        let looped = self.preferences.loop_playback;
         if let Some(output) = self.output() {
-            output.play(mix, start, false);
+            output.configure(device.as_deref(), buffer);
+            output.play(mix, start, looped);
+            if let Some(error) = output.take_error() {
+                self.playing = false;
+                self.events.push(AppEvent::AudioError(error.clone()));
+                self.set_status(error);
+                return;
+            }
             self.playback_start = start;
             self.playing = true;
         }
