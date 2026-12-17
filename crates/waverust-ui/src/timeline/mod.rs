@@ -1,3 +1,4 @@
+use waverust_core::history::Gesture;
 pub mod grid;
 pub mod waveform;
 
@@ -580,7 +581,9 @@ pub fn arrangement(
                         .clamping(egui::SliderClamping::Edits)
                         .show_value(false),
                 );
+                let mut gesture = None;
                 if gain_response.changed() {
+                    gesture = (gain_response.dragged() || gain_response.drag_stopped()).then_some(Gesture::TrackGain(track_id));
                     gain = 10.0_f32.powf(gain_db / 20.0);
                     changed = true;
                 }
@@ -631,8 +634,12 @@ pub fn arrangement(
                 pan_ui.spacing_mut().interact_size.y = 18.0;
                 pan_ui.spacing_mut().slider_width = 92.0;
                 pan_ui.label("Pan");
-                changed |= pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
-                    .on_hover_text("Stereo balance · left / center / right").changed();
+                let pan_response = pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
+                    .on_hover_text("Stereo balance · left / center / right");
+                if pan_response.changed() {
+                    changed = true;
+                    gesture = (pan_response.dragged() || pan_response.drag_stopped()).then_some(Gesture::TrackPan(track_id));
+                }
                 if changed && !pending {
                     edit = Some((
                         row,
@@ -645,6 +652,7 @@ pub fn arrangement(
                             color: track_color,
                             waveform: waveform_color,
                         },
+                        gesture,
                     ));
                 }
 
@@ -1238,8 +1246,8 @@ pub fn arrangement(
                 }
             }
 
-            if let Some((row, track_edit)) = edit {
-                studio.edit_track(row, track_edit);
+            if let Some((row, track_edit, gesture)) = edit {
+                studio.edit_track(row, track_edit, gesture);
             }
             if let Some(row) = remove_track {
                 studio.remove_track_at(row);

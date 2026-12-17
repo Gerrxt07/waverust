@@ -1,5 +1,6 @@
 use crate::state::{FadeSide, MoveBy, Studio};
 use std::collections::BTreeSet;
+use waverust_core::history::{EditSnapshot, Gesture};
 use waverust_core::{Action, Clip, ClipId, MAX_FRAMES, display_name};
 use waverust_dsp as tempo;
 
@@ -15,27 +16,53 @@ pub struct TrackEdit {
 
 impl Studio {
     pub fn store_undo(&mut self) {
+        self.store_grouped_undo(None);
+    }
+
+    pub fn store_grouped_undo(&mut self, gesture: Option<Gesture>) {
         self.group.clear();
         self.drag = None;
-        self.undo.push(self.session.clone());
-        if self.undo.len() > 64 {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
+        self.history.record(
+            || EditSnapshot {
+                session: self.session.clone(),
+                master_db: self.preferences.master_db,
+            },
+            gesture,
+            self.preferences.history_limit,
+        );
         self.dirty = true;
     }
 
+    pub fn end_undo_gesture(&mut self) {
+        self.history.end_gesture();
+    }
+
+    pub fn set_history_limit(&mut self, limit: usize) {
+        self.preferences.history_limit = limit.min(256);
+        self.history.trim(self.preferences.history_limit);
+    }
+
+    pub fn edit_master_db(&mut self, db: f32, gesture: Option<Gesture>) {
+        if (-60.0..=0.0).contains(&db) && self.preferences.master_db != db {
+            self.store_grouped_undo(gesture);
+            self.set_master_db(db);
+        }
+    }
+
     pub fn undo_or_redo(&mut self, undo: bool) {
-        let (from, to) = if undo {
-            (&mut self.undo, &mut self.redo)
-        } else {
-            (&mut self.redo, &mut self.undo)
-        };
-        if let Some(mut previous) = from.pop() {
+        if let Some(mut previous) = self.history.step(
+            undo,
+            || EditSnapshot {
+                session: self.session.clone(),
+                master_db: self.preferences.master_db,
+            },
+            self.preferences.history_limit,
+        ) {
             let (track_floor, clip_floor) = self.session.id_floors();
-            previous.sync_id_floors(track_floor, clip_floor);
-            previous.ensure_ids();
-            to.push(std::mem::replace(&mut self.session, previous));
+            previous.session.sync_id_floors(track_floor, clip_floor);
+            previous.session.ensure_ids();
+            self.session = previous.session;
+            self.set_master_db(previous.master_db);
             if let Some(track_id) = self.track
                 && self.session.track_index(track_id).is_none()
             {
@@ -464,11 +491,11 @@ impl Studio {
         }
     }
 
-    pub fn edit_track(&mut self, row: usize, edit: TrackEdit) {
+    pub fn edit_track(&mut self, row: usize, edit: TrackEdit, gesture: Option<Gesture>) {
         if row >= self.session.tracks.len() {
             return;
         }
-        self.store_undo();
+        self.store_grouped_undo(gesture);
         let track = &mut self.session.tracks[row];
         let audio_changed = (track.gain, track.pan, track.mute, track.solo)
             != (edit.gain, edit.pan, edit.mute, edit.solo);
@@ -511,10 +538,7 @@ impl Studio {
             return false;
         }
         self.store_undo();
-        if !self.session.reorder_track(from, to) {
-            let _ = self.undo.pop();
-            return false;
-        }
+        self.session.reorder_track(from, to);
         if let Some(track_id) = self.track
             && self.session.track_index(track_id).is_none()
         {

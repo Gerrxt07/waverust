@@ -144,6 +144,9 @@ impl eframe::App for WaveRustApp {
         if let Some(action) = command {
             self.studio.run(action, &self.dialogs);
         }
+        if ctx.input(|input| !input.pointer.primary_down() || input.pointer.any_released()) {
+            self.studio.end_undo_gesture();
+        }
     }
 }
 

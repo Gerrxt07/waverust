@@ -219,7 +219,7 @@ pub fn command_bars(
                 ui.add_space(16.0);
                 field(ui, palette, |ui| {
                     let mut bpm = studio.session.bpm;
-                    let changed = ui
+                    let response = ui
                         .add_enabled(
                             studio.pending.is_none(),
                             egui::DragValue::new(&mut bpm)
@@ -228,13 +228,12 @@ pub fn command_bars(
                                 .fixed_decimals(2)
                                 .suffix(" BPM"),
                         )
-                        .on_hover_text("Project tempo · click to enter an exact BPM")
-                        .changed();
-                    if changed {
-                        studio.store_undo();
+                        .on_hover_text("Project tempo · click to enter an exact BPM");
+                    if response.changed() {
+                        studio.store_grouped_undo((response.dragged() || response.drag_stopped()).then_some(waverust_core::history::Gesture::Tempo));
                         studio.session.bpm = bpm;
                     }
-                    changed
+                    response.changed()
                 });
 
                 ui.add_space(8.0);

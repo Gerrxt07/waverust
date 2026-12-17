@@ -22,6 +22,16 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     palette.card_frame().show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Undo / redo steps");
+                            let mut limit = studio.preferences.history_limit;
+                            if ui.add(egui::DragValue::new(&mut limit).range(0..=256)).changed() {
+                                studio.set_history_limit(limit);
+                                changed = true;
+                            }
+                        });
+                    });
+                    palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Audio cache").strong().size(13.0));
                         ui.horizontal(|ui| {
                             ui.label("Decoded blocks in RAM");
@@ -74,7 +84,7 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                         let master = ui.add(egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))
                             .on_hover_text("Monitoring only");
                         if master.changed() {
-                            studio.set_master_db(db);
+                            studio.edit_master_db(db, (master.dragged() || master.drag_stopped()).then_some(waverust_core::history::Gesture::Master));
                         }
                         if master.drag_stopped() || (master.changed() && !master.dragged()) {
                             studio.persist_preferences();

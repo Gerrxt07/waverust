@@ -1,4 +1,5 @@
 mod audio_cache;
+pub mod history;
 pub use audio_cache::set_audio_cache_mib;
 pub mod beat;
 pub mod id;

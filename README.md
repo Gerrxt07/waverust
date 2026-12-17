@@ -114,6 +114,16 @@ This budget covers cached source blocks. Waveform peaks, analysis windows and
 the playback ring use separate memory. The arrangement limit remains 30 minutes.
 A project can reference up to 60 minutes of source audio.
 
+## Edit history
+
+Undo and redo store project and mixer settings. A continuous slider or drag uses
+one history step. Set **Undo / redo steps** in Settings (0 disables history).
+History uses bounded snapshots of edit metadata, which preserve stable IDs and
+sharing of the source audio. A command log would require invertible operations
+for imports, multi-clip moves and range splits. Snapshot history remains the
+simpler design while the history is short. Direct microphone recording still
+requires the recording workflow. Imported takes participate in history.
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

@@ -1,6 +1,7 @@
 use eframe::egui;
 use waverust_app::{Studio, effects::EffectEdit};
 use waverust_core::ClipId;
+use waverust_core::history::Gesture;
 
 #[derive(Clone)]
 struct Editor {
@@ -31,13 +32,13 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         .unwrap_or_default();
     {
         ui.label("Changes are audible during playback");
-        let mut changed = ui
-            .add(
-                egui::Slider::new(&mut effects.gain_db, -60.0..=60.0)
-                    .suffix(" dB")
-                    .text("Clip gain"),
-            )
-            .changed();
+        let gain = ui.add(
+            egui::Slider::new(&mut effects.gain_db, -60.0..=60.0)
+                .suffix(" dB")
+                .text("Clip gain"),
+        );
+        let mut changed = gain.changed();
+        let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
         changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
         changed |= ui.checkbox(&mut effects.silent, "Silence").changed();
         changed |= ui
@@ -62,12 +63,14 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
             changed = true;
         }
         if !effects.noise_profile.is_empty() {
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0)
-                        .text("Noise reduction"),
-                )
-                .changed();
+            let noise = ui.add(
+                egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0).text("Noise reduction"),
+            );
+            if noise.changed() {
+                changed = true;
+                gesture =
+                    (noise.dragged() || noise.drag_stopped()).then_some(Gesture::ClipNoise(id));
+            }
             ui.collapsing("Noise spectrum", |ui| {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(180.0, 56.0), egui::Sense::hover());
@@ -92,7 +95,7 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
             });
         }
         if changed {
-            studio.edit_clip_effects(id, EffectEdit::Parameters(effects), None);
+            studio.edit_clip_effects_grouped(id, EffectEdit::Parameters(effects), None, gesture);
         }
         if ui
             .button("Crossfade with previous clip")

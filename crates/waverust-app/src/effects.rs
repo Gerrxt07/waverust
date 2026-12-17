@@ -15,6 +15,16 @@ impl Studio {
         edit: EffectEdit,
         range: Option<(usize, usize)>,
     ) {
+        self.edit_clip_effects_grouped(id, edit, range, None);
+    }
+
+    pub fn edit_clip_effects_grouped(
+        &mut self,
+        id: ClipId,
+        edit: EffectEdit,
+        range: Option<(usize, usize)>,
+        gesture: Option<waverust_core::history::Gesture>,
+    ) {
         let Some((row, _)) = self.clip_location(id) else {
             return;
         };
@@ -74,7 +84,7 @@ impl Studio {
         if edits.is_empty() {
             return;
         }
-        self.store_undo();
+        self.store_grouped_undo(gesture);
         for (mut id, start, end, original_start, original_end, effects) in edits {
             if start > original_start
                 && let Some((right, _)) = self.session.split_clip(id, start)

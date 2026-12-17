@@ -71,8 +71,7 @@ pub struct Studio {
     pub(crate) audio_opener: AudioOpener,
     pub(crate) output: Option<Box<dyn AudioEngine>>,
     pub(crate) playback_start: usize,
-    pub(crate) undo: Vec<Session>,
-    pub(crate) redo: Vec<Session>,
+    pub(crate) history: waverust_core::history::History,
     pub(crate) clipboard: Vec<Clip>,
     pub(crate) recovery: crate::recovery::Recovery,
 }
@@ -134,8 +133,7 @@ impl Studio {
             audio_opener,
             output: None,
             playback_start: 0,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: Default::default(),
             clipboard: Vec::new(),
             recovery: Default::default(),
         }
@@ -250,8 +248,7 @@ impl Studio {
         self.pause();
         self.session = Session::default();
         self.audio.clear();
-        self.undo.clear();
-        self.redo.clear();
+        self.history = Default::default();
         self.selected = None;
         self.clipboard.clear();
         self.range = None;

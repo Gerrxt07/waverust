@@ -197,13 +197,14 @@
 
 ## 10. Undo and redo
 
-- [ ] Preserve existing undo and redo functionality during refactoring.
-- [ ] Move history management into the core editing architecture.
-- [ ] Evaluate command-based undo and redo instead of complete session snapshots.
-- [ ] Group continuous drag and slider operations into single undo steps.
-- [ ] Add configurable history limits.
-- [ ] Ensure effects, recordings and mixer changes support undo and redo.
-- [ ] Test undo and redo across track reordering and clip movement.
+- [x] Preserve existing undo and redo functionality during refactoring.
+- [x] Move history management into the core editing architecture.
+- [x] Evaluate command-based undo and redo instead of complete session snapshots.
+- [x] Group continuous drag and slider operations into single undo steps.
+- [x] Add configurable history limits.
+- [x] Support undo and redo for effects, imported takes and mixer changes.
+- [ ] Connect direct recording to history when the recording workflow in section 4 is implemented.
+- [x] Test undo and redo across track reordering and clip movement.
 
 ## 11. Testing and quality assurance
 

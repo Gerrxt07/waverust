@@ -222,6 +222,10 @@ fn headless_playback_and_import_emit_events() -> waverust_audio::Result<()> {
     studio.run(Action::Stop, &dialogs);
     assert!(!studio.playing);
     assert_eq!(studio.cursor, 0);
+    studio.undo_or_redo(true);
+    assert!(studio.session.tracks.is_empty());
+    studio.undo_or_redo(false);
+    assert_eq!(studio.session.tracks[0].clips[0].length, length);
     Ok(())
 }
 
@@ -265,4 +269,51 @@ fn generated_silence_reopens_without_a_source_file() -> waverust_audio::Result<(
     assert!(library.is_empty());
     assert!(session.tracks[0].clips[0].effects.silent);
     Ok(())
+}
+
+#[test]
+fn undo_redo_keeps_track_and_clip_ids_after_reorder_and_cross_track_move() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let first = studio.session.add_track("First".into());
+    let second = studio.session.add_track("Second".into());
+    let clip = studio
+        .session
+        .insert_clip(first, Clip::new("source.wav".into(), 10, 0, 20))
+        .unwrap();
+    assert!(studio.reorder_track(0, 1));
+    studio.pick_clips(1, Some(clip), false);
+    let movement = studio.plan_clip_move(clip, -1, 100, None, true);
+    studio.apply_clip_move(clip, movement);
+    assert_eq!(studio.clip_location(clip), Some((0, 0)));
+    studio.undo_or_redo(true);
+    assert_eq!(studio.clip_location(clip), Some((1, 0)));
+    studio.undo_or_redo(true);
+    assert_eq!(studio.session.tracks[0].id, first);
+    assert_eq!(studio.clip(clip).unwrap().start, 10);
+    studio.undo_or_redo(false);
+    assert_eq!(studio.session.tracks[0].id, second);
+    studio.undo_or_redo(false);
+    assert_eq!(studio.clip_location(clip), Some((0, 0)));
+    assert_eq!(studio.clip(clip).unwrap().start, 110);
+}
+
+#[test]
+fn master_gesture_has_one_undo_step_and_limits_evict_old_snapshots() {
+    use waverust_core::history::Gesture;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.set_history_limit(2);
+    for value in [-1.0, -4.0, -8.0] {
+        studio.edit_master_db(value, Some(Gesture::Master));
+    }
+    studio.end_undo_gesture();
+    studio.undo_or_redo(true);
+    assert_eq!(studio.preferences.master_db, 0.0);
+    studio.undo_or_redo(false);
+    assert_eq!(studio.preferences.master_db, -8.0);
+    studio.edit_master_db(-9.0, None);
+    studio.edit_master_db(-11.0, None);
+    studio.undo_or_redo(true);
+    studio.undo_or_redo(true);
+    studio.undo_or_redo(true);
+    assert_eq!(studio.preferences.master_db, -8.0);
 }
