@@ -8,6 +8,9 @@ pub trait DialogService {
     fn pick_audio_files(&self) -> Option<Vec<PathBuf>>;
     fn pick_audio_file(&self) -> Option<PathBuf>;
     fn pick_project_open(&self) -> Option<PathBuf>;
+    fn pick_audio_folder(&self) -> Option<PathBuf> {
+        None
+    }
     fn pick_project_save(&self) -> Option<PathBuf>;
     fn pick_wav_export(&self) -> Option<PathBuf>;
 }

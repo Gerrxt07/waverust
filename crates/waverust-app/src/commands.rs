@@ -166,13 +166,22 @@ impl Studio {
                     self.import(paths, ImportTarget::NewTracks { frame: 0 });
                 }
             }
-            Action::Open => {
+            Action::Open | Action::OpenRelink => {
                 if self.allow_discard(dialogs)
                     && let Some(path) = dialogs.pick_project_open()
                 {
+                    let replacement = if action == Action::OpenRelink {
+                        let Some(folder) = dialogs.pick_audio_folder() else {
+                            return;
+                        };
+                        Some(folder)
+                    } else {
+                        None
+                    };
                     self.job("Opening project…", move || {
-                        let (session, audio) = storage::open(&path)?;
-                        Ok(Job::Opened(path, session, audio))
+                        let (session, audio) =
+                            storage::project::open_relinked(&path, replacement.as_deref())?;
+                        Ok(Job::Opened(path, session, audio, replacement.is_some()))
                     });
                 }
             }
@@ -184,6 +193,19 @@ impl Studio {
             }
             Action::Save => self.save(false, dialogs),
             Action::SaveAs => self.save(true, dialogs),
+            Action::SavePortable => {
+                if let Some(path) = dialogs.pick_project_save() {
+                    if self.is_audio_path(&path) || self.path.as_ref() == Some(&path) {
+                        self.set_status("Choose a new project destination for the portable copy");
+                    } else {
+                        let session = self.session.clone();
+                        self.job("Copying project audio…", move || {
+                            storage::project::save_portable(&path, &session)?;
+                            Ok(Job::PortableSaved(path))
+                        });
+                    }
+                }
+            }
             Action::Export => {
                 if self.session.end() > 0
                     && let Some(path) = dialogs.pick_wav_export()

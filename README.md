@@ -72,6 +72,16 @@ with added tonal noise is not a substitute for listening to your own material.
 cargo bench -p waverust-dsp --bench tempo --locked
 ```
 
+## Move or relink a project
+
+Use **File → Save portable copy** to write a `.wave` file with a sibling
+`WaveRust-audio-…` folder. Move both together. Use **File → Open and relink audio**
+to select a replacement folder. WaveRust matches missing sources by exact
+filename. Save the reopened project to keep the new paths.
+
+WaveRust 0.3.2 reads schema 1 and saves schema 2 with support for paths relative
+to the project folder. Use a portable copy when sharing a project across computers.
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

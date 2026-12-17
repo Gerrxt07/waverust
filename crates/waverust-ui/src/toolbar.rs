@@ -79,9 +79,11 @@ pub fn command_bars(
                         &[
                             Action::New,
                             Action::Open,
+                            Action::OpenRelink,
                             Action::Import,
                             Action::Save,
                             Action::SaveAs,
+                            Action::SavePortable,
                             Action::Export,
                         ],
                     ),

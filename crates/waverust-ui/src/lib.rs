@@ -121,6 +121,7 @@ impl eframe::App for WaveRustApp {
 
 pub fn run() -> eframe::Result {
     let mut options = eframe::NativeOptions {
+        renderer: eframe::Renderer::Glow,
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1370.0, 850.0])
             .with_min_inner_size([950.0, 600.0])

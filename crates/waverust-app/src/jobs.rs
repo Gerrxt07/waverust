@@ -19,9 +19,10 @@ pub enum Job {
         Option<Tempo>,
         ImportTarget,
     ),
-    Opened(PathBuf, Session, Library),
+    Opened(PathBuf, Session, Library, bool),
     Detected(Option<Tempo>),
     Exported(PathBuf),
+    PortableSaved(PathBuf),
 }
 
 pub fn spawn_job(

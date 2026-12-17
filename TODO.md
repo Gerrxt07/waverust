@@ -143,12 +143,14 @@
 
 ## 7. Waveform rendering and performance
 
-- [ ] Preserve sample-accurate waveform rendering.
-- [ ] Implement multi-resolution waveform peak caches.
-- [ ] Store separate minimum and maximum waveform peaks.
-- [ ] Support independent left and right channel waveform rendering.
-- [ ] Render only visible timeline regions.
-- [ ] Cache waveform geometry where beneficial.
+- [x] Draw overview waveforms with cached meshes through the GPU renderer.
+
+- [x] Preserve sample-accurate waveform rendering.
+- [x] Implement multi-resolution waveform peak caches.
+- [x] Store separate minimum and maximum waveform peaks.
+- [x] Support independent left and right channel waveform rendering.
+- [x] Render only visible timeline regions.
+- [x] Cache waveform geometry where beneficial.
 - [ ] Avoid unnecessary timeline redraws.
 - [ ] Generate waveform caches asynchronously.
 - [ ] Implement disk-backed audio storage and block caching.
@@ -161,20 +163,20 @@
 
 ## 8. Project format and storage
 
-- [ ] Retain the custom `.wave` project format.
-- [ ] Introduce explicit project schema migrations.
-- [ ] Support relative audio file paths.
-- [ ] Add missing-file detection and relinking.
-- [ ] Add a portable project mode that includes source audio files.
-- [ ] Preserve original audio files during all editing operations.
-- [ ] Persist clip gain, fades and DSP effect settings.
+- [x] Retain the custom `.wave` project format.
+- [x] Introduce explicit project schema migrations.
+- [x] Support relative audio file paths.
+- [x] Add missing-file detection and relinking.
+- [x] Add a portable project mode that includes source audio files.
+- [x] Preserve original audio files during all editing operations.
+- [x] Persist clip gain, fades and DSP effect settings.
 - [ ] Persist track and master mixer settings.
 - [ ] Add automatic project saving.
 - [ ] Add crash recovery.
 - [ ] Add optional project backups.
-- [ ] Preserve atomic project saving.
-- [ ] Validate project files before loading audio resources.
-- [ ] Verify compatibility with projects created by earlier WaveRust versions.
+- [x] Preserve atomic project saving.
+- [x] Validate project files before loading audio resources.
+- [x] Verify compatibility with projects created by earlier WaveRust versions.
 
 ## 9. Import and export
 

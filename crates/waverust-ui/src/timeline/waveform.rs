@@ -5,6 +5,31 @@ use crate::{
 use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
 use waverust_core::{Clip, Library, Track, display_name};
 
+use std::sync::{Arc, Weak};
+
+#[derive(PartialEq)]
+struct MeshKey {
+    id: waverust_core::ClipId,
+    body: Rect,
+    visible: Rect,
+    axis_start: usize,
+    axis_left: f32,
+    scale: f64,
+    clip_start: usize,
+    clip_offset: usize,
+    clip_length: usize,
+    reversed: bool,
+    silent: bool,
+    color: egui::Color32,
+}
+
+#[derive(Clone)]
+struct MeshEntry {
+    key: Arc<MeshKey>,
+    file: Weak<waverust_core::Audio>,
+    mesh: Arc<egui::Mesh>,
+}
+
 pub const CLIP_HEADER_HEIGHT: f32 = 14.0;
 
 pub struct ClipAppearance<'a> {
@@ -145,37 +170,84 @@ pub fn paint_clip(
                 }
             }
         } else {
-            let center = body_rect.center().y;
-            let max_amp = (body_rect.height() * 0.45).max(1.0);
-            wave_painter.line_segment(
-                [
-                    pos2(body_rect.left(), center),
-                    pos2(body_rect.right(), center),
-                ],
-                Stroke::new(1.0_f32, wave.gamma_multiply(0.18)),
-            );
-            let mut pixel = body_rect.left().ceil();
-            let end = start + clip.length;
-            while pixel < body_rect.right() {
-                let a = (axis.frame(pixel).floor() as usize).clamp(start, end - 1);
-                let b = (axis.frame(pixel + 1.0).ceil() as usize).clamp(a + 1, end);
-                let (a, b) = if clip.effects.reversed {
-                    (end - b, end - a)
-                } else {
-                    (a - start, b - start)
-                };
-                let peak = if clip.effects.silent {
-                    0.0
-                } else {
-                    file.peak(clip.offset + a, clip.offset + b)
-                };
-                let height = (peak * max_amp).max(0.5);
-                wave_painter.line_segment(
-                    [pos2(pixel, center - height), pos2(pixel, center + height)],
-                    Stroke::new(1.0_f32, wave),
-                );
-                pixel += 1.0;
-            }
+            let visible = body_rect.intersect(wave_painter.clip_rect());
+            let key = MeshKey {
+                id: clip.id,
+                body: body_rect,
+                visible,
+                axis_start: axis.start,
+                axis_left: axis.left,
+                scale: axis.scale,
+                clip_start: start,
+                clip_offset: clip.offset,
+                clip_length: clip.length,
+                reversed: clip.effects.reversed,
+                silent: clip.effects.silent,
+                color: wave,
+            };
+            let file_ref = Arc::downgrade(file);
+            let cache_id = egui::Id::new("waveform_meshes");
+            let cached = painter.ctx().data(|data| {
+                data.get_temp::<Vec<MeshEntry>>(cache_id)
+                    .and_then(|entries| {
+                        entries
+                            .iter()
+                            .find(|entry| *entry.key == key && entry.file.ptr_eq(&file_ref))
+                            .map(|entry| Arc::clone(&entry.mesh))
+                    })
+            });
+            let mesh = cached.unwrap_or_else(|| {
+                let mut mesh = egui::Mesh::default();
+                let end = start + clip.length;
+                let amplitude = body_rect.height() * 0.22;
+                let centers = [
+                    body_rect.top() + body_rect.height() * 0.25,
+                    body_rect.top() + body_rect.height() * 0.75,
+                ];
+                for x in visible.left().floor() as i32..visible.right().ceil() as i32 {
+                    let x = x as f32;
+                    let a = (axis.frame(x).floor() as usize).clamp(start, end - 1);
+                    let b = (axis.frame(x + 1.0).ceil() as usize).clamp(a + 1, end);
+                    let (a, b) = if clip.effects.reversed {
+                        (end - b, end - a)
+                    } else {
+                        (a - start, b - start)
+                    };
+                    let peaks = file.extrema(clip.offset + a, clip.offset + b);
+                    for (channel, center) in centers.into_iter().enumerate() {
+                        let top = if clip.effects.silent {
+                            center
+                        } else {
+                            center - peaks.max[channel] * amplitude
+                        };
+                        let bottom = if clip.effects.silent {
+                            center
+                        } else {
+                            center - peaks.min[channel] * amplitude
+                        };
+                        mesh.add_colored_rect(
+                            Rect::from_min_max(pos2(x, top), pos2(x + 1.0, bottom.max(top + 0.5))),
+                            wave,
+                        );
+                    }
+                }
+                let mesh = Arc::new(mesh);
+                painter.ctx().data_mut(|data| {
+                    let entries = data.get_temp_mut_or_default::<Vec<MeshEntry>>(cache_id);
+                    entries
+                        .retain(|entry| entry.key.id != clip.id && entry.file.strong_count() > 0);
+                    if entries.len() >= 48 {
+                        entries.remove(0);
+                    }
+                    entries.push(MeshEntry {
+                        key: Arc::new(key),
+                        file: file_ref,
+                        mesh: Arc::clone(&mesh),
+                    });
+                });
+                mesh
+            });
+            wave_painter.add(egui::Shape::Mesh(mesh));
         }
     }
 

@@ -18,37 +18,92 @@ pub const COLORS: [[u8; 3]; 5] = [
     [190, 163, 99],
 ];
 
+#[derive(Clone, Copy)]
+pub struct Peaks {
+    pub min: Frame,
+    pub max: Frame,
+}
+
+impl Peaks {
+    fn empty() -> Self {
+        Self {
+            min: [f32::INFINITY; 2],
+            max: [f32::NEG_INFINITY; 2],
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        for channel in 0..2 {
+            self.min[channel] = self.min[channel].min(other.min[channel]);
+            self.max[channel] = self.max[channel].max(other.max[channel]);
+        }
+    }
+
+    fn scan(frames: &[Frame]) -> Self {
+        let mut peaks = Self::empty();
+        for &frame in frames {
+            peaks.merge(Self {
+                min: frame,
+                max: frame,
+            });
+        }
+        peaks
+    }
+}
+
 pub struct Audio {
     pub frames: Vec<Frame>,
-    pub peaks: Vec<f32>,
+    levels: Vec<Vec<Peaks>>,
 }
 
 impl Audio {
     pub fn new(frames: Vec<Frame>) -> Self {
-        let peaks = frames.chunks(PEAK_BLOCK).map(peak).collect();
-        Self { frames, peaks }
+        let mut level: Vec<_> = frames.chunks(PEAK_BLOCK).map(Peaks::scan).collect();
+        let mut levels = Vec::new();
+        while level.len() > 1 {
+            let next = level
+                .chunks(2)
+                .map(|pair| {
+                    let mut peaks = pair[0];
+                    if let Some(&right) = pair.get(1) {
+                        peaks.merge(right);
+                    }
+                    peaks
+                })
+                .collect();
+            levels.push(level);
+            level = next;
+        }
+        levels.push(level);
+        Self { frames, levels }
     }
 
-    pub fn peak(&self, start: usize, end: usize) -> f32 {
-        if end - start < PEAK_BLOCK * 2 {
-            return peak(&self.frames[start..end]);
+    /// Exact stereo extrema, assembled from the largest aligned cached blocks.
+    pub fn extrema(&self, start: usize, end: usize) -> Peaks {
+        let end = end.min(self.frames.len());
+        if start >= end {
+            return Peaks {
+                min: [0.0; 2],
+                max: [0.0; 2],
+            };
         }
         let left = start.div_ceil(PEAK_BLOCK);
         let right = end / PEAK_BLOCK;
-        self.peaks[left..right]
-            .iter()
-            .copied()
-            .fold(0.0, f32::max)
-            .max(peak(&self.frames[start..left * PEAK_BLOCK]))
-            .max(peak(&self.frames[right * PEAK_BLOCK..end]))
+        if left >= right {
+            return Peaks::scan(&self.frames[start..end]);
+        }
+        let mut peaks = Peaks::scan(&self.frames[start..left * PEAK_BLOCK]);
+        let mut block = left;
+        while block < right {
+            let alignment = block.trailing_zeros();
+            let fit = (right - block).ilog2();
+            let level = alignment.min(fit) as usize;
+            peaks.merge(self.levels[level][block >> level]);
+            block += 1 << level;
+        }
+        peaks.merge(Peaks::scan(&self.frames[right * PEAK_BLOCK..end]));
+        peaks
     }
-}
-
-fn peak(frames: &[Frame]) -> f32 {
-    frames
-        .iter()
-        .map(|[l, r]| l.abs().max(r.abs()))
-        .fold(0.0, f32::max)
 }
 
 pub type Library = HashMap<PathBuf, Arc<Audio>>;
@@ -467,10 +522,9 @@ impl Session {
             .unwrap_or(0)
     }
 
-    pub fn validate(&self, audio: &Library) -> bool {
+    pub fn validate_layout(&self) -> bool {
         (MIN_BPM..=MAX_BPM).contains(&self.bpm)
             && self.anchor <= MAX_FRAMES
-            && self.pattern.valid(audio)
             && self.tracks.iter().all(|track| {
                 (0.0..=10.0).contains(&track.gain)
                     && (-1.0..=1.0).contains(&track.pan)
@@ -483,22 +537,47 @@ impl Session {
                                 .start
                                 .checked_add(clip.length)
                                 .is_some_and(|end| end <= MAX_FRAMES)
-                            && clip.offset.checked_add(clip.length).is_some_and(|end| {
-                                (clip.effects.silent
-                                    && clip.path == std::path::Path::new(GENERATED_SILENCE)
-                                    && end <= MAX_FRAMES)
-                                    || audio
-                                        .get(&clip.path)
-                                        .is_some_and(|file| end <= file.frames.len())
-                            })
+                            && clip
+                                .offset
+                                .checked_add(clip.length)
+                                .is_some_and(|end| end <= MAX_FRAMES)
                     })
             })
+    }
+
+    pub fn validate(&self, audio: &Library) -> bool {
+        self.validate_layout()
+            && self.pattern.valid(audio)
+            && self
+                .tracks
+                .iter()
+                .flat_map(|track| &track.clips)
+                .all(|clip| {
+                    (clip.effects.silent && clip.path == std::path::Path::new(GENERATED_SILENCE))
+                        || audio
+                            .get(&clip.path)
+                            .is_some_and(|source| clip.offset + clip.length <= source.frames.len())
+                })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stereo_pyramid_matches_exact_samples_at_multiple_scales() {
+        let frames = (0..4099)
+            .map(|i| [(i % 31) as f32, -((i % 23) as f32)])
+            .collect();
+        let audio = Audio::new(frames);
+        for (start, end) in [(0, 4099), (3, 4098), (256, 4096), (901, 3101), (1024, 1025)] {
+            let expected = Peaks::scan(&audio.frames[start..end]);
+            let found = audio.extrema(start, end);
+            assert_eq!(found.min, expected.min);
+            assert_eq!(found.max, expected.max);
+        }
+    }
 
     #[test]
     fn ensure_ids_assigns_unique_identifiers_and_preserves_backward_compat() {

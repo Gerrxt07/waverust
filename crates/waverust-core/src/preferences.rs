@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 pub enum Action {
     Import,
     Open,
+    OpenRelink,
     Save,
     SaveAs,
+    SavePortable,
     Export,
     New,
     Play,
@@ -41,11 +43,13 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 37] = [
         Self::Import,
         Self::Open,
+        Self::OpenRelink,
         Self::Save,
         Self::SaveAs,
+        Self::SavePortable,
         Self::Export,
         Self::New,
         Self::Play,
@@ -83,8 +87,10 @@ impl Action {
         match self {
             Self::Import => "Import audio",
             Self::Open => "Open project",
+            Self::OpenRelink => "Open and relink audio",
             Self::Save => "Save project",
             Self::SaveAs => "Save project as",
+            Self::SavePortable => "Save portable copy",
             Self::Export => "Export WAV",
             Self::New => "New project",
             Self::Play => "Play / Pause",

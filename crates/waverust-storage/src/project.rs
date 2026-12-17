@@ -1,7 +1,7 @@
 use crate::{codec, files};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::{collections::HashMap, sync::Arc};
 use waverust_audio::Result;
 use waverust_core::{Library, Session, built_in};
 
@@ -11,28 +11,146 @@ struct Project {
     session: Session,
 }
 
+const VERSION: u32 = 2;
+
+fn source_paths(session: &mut Session) -> impl Iterator<Item = &mut PathBuf> {
+    session
+        .tracks
+        .iter_mut()
+        .flat_map(|track| &mut track.clips)
+        .map(|clip| &mut clip.path)
+        .chain(
+            session
+                .pattern
+                .lanes
+                .iter_mut()
+                .map(|lane| &mut lane.sample),
+        )
+}
+
+fn project_folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
+fn virtual_source(path: &Path) -> bool {
+    path == Path::new(waverust_core::model::GENERATED_SILENCE)
+        || matches!(
+            path.to_str(),
+            Some(
+                "@waverust/Kick"
+                    | "@waverust/Snare"
+                    | "@waverust/Hat"
+                    | "@waverust\\Kick"
+                    | "@waverust\\Snare"
+                    | "@waverust\\Hat"
+            )
+        )
+}
+
 pub fn save(path: &Path, session: &Session) -> Result<()> {
+    let directory = project_folder(path).canonicalize()?;
+    let mut session = session.clone();
+    for source in source_paths(&mut session) {
+        if let Ok(relative) = source.strip_prefix(&directory) {
+            *source = relative.to_owned();
+        }
+    }
     files::write(
         path,
         &Project {
-            version: 1,
-            session: session.clone(),
+            version: VERSION,
+            session,
         },
     )
 }
 
+pub fn save_portable(path: &Path, session: &Session) -> Result<()> {
+    let directory = project_folder(path).canonicalize()?;
+    let audio_dir = tempfile::Builder::new()
+        .prefix("WaveRust-audio-")
+        .tempdir_in(&directory)?;
+    let mut copies = HashMap::<PathBuf, PathBuf>::new();
+    let mut session = session.clone();
+    for source in source_paths(&mut session) {
+        if virtual_source(source) {
+            continue;
+        }
+        if let Some(copy) = copies.get(source) {
+            *source = copy.clone();
+            continue;
+        }
+        let name = source.file_name().ok_or("Source audio has no filename")?;
+        let mut filename = std::ffi::OsString::from(format!("{}-", copies.len() + 1));
+        filename.push(name);
+        let copy = audio_dir.path().join(filename);
+        std::fs::copy(&*source, &copy)
+            .map_err(|error| format!("Could not copy {}: {error}", source.display()))?;
+        copies.insert(source.clone(), copy.clone());
+        *source = copy;
+    }
+    save(path, &session)?;
+    let _ = audio_dir.keep();
+    Ok(())
+}
+
 pub fn open(path: &Path) -> Result<(Session, Library)> {
+    open_relinked(path, None)
+}
+
+/// Resolve missing sources against an explicitly selected folder, by exact filename.
+pub fn open_relinked(path: &Path, replacement_folder: Option<&Path>) -> Result<(Session, Library)> {
     let Project {
         version,
         mut session,
     } = files::read(path)?;
-    if version != 1 {
-        return Err("Unsupported project version".into());
+    match version {
+        1 => { /* Legacy source paths are absolute; serde supplies newer clip fields. */ }
+        VERSION => {
+            let directory = project_folder(path).canonicalize()?;
+            for source in source_paths(&mut session) {
+                if source.is_relative() && !virtual_source(source) {
+                    if !source
+                        .components()
+                        .all(|part| matches!(part, std::path::Component::Normal(_)))
+                    {
+                        return Err("Invalid project-relative audio path".into());
+                    }
+                    *source = directory.join(&*source);
+                }
+            }
+        }
+        _ => return Err("Unsupported project version".into()),
+    }
+    if !session.validate_layout() {
+        return Err("Project contains invalid clip ranges or track settings".into());
+    }
+    if let Some(folder) = replacement_folder {
+        let folder = folder.canonicalize()?;
+        let mut replacements = HashMap::new();
+        for source in source_paths(&mut session) {
+            if virtual_source(source) || source.is_file() {
+                continue;
+            }
+            let name = source.file_name().ok_or("Missing source has no filename")?;
+            let candidate = folder.join(name);
+            if !candidate.is_file() {
+                continue;
+            }
+            if replacements
+                .insert(candidate.clone(), source.clone())
+                .is_some_and(|prior| prior != *source)
+            {
+                return Err(format!("Ambiguous replacement audio: {}", candidate.display()).into());
+            }
+            *source = candidate;
+        }
     }
     session.ensure_ids();
     let mut files = Library::new();
     let mut remaining = codec::MAX_PROJECT_AUDIO;
-    let sources = session
+    let sources: Vec<_> = session
         .tracks
         .iter()
         .flat_map(|t| {
@@ -44,7 +162,13 @@ pub fn open(path: &Path) -> Result<(Session, Library)> {
                 })
                 .map(|clip| &clip.path)
         })
-        .chain(session.pattern.lanes.iter().map(|lane| &lane.sample));
+        .chain(session.pattern.lanes.iter().map(|lane| &lane.sample))
+        .collect();
+    for &source in &sources {
+        if !virtual_source(source) && !source.is_file() {
+            return Err(format!("Missing audio source: {}", source.display()).into());
+        }
+    }
     for path in sources {
         if files.contains_key(path) {
             continue;
@@ -72,6 +196,43 @@ mod tests {
     use super::*;
     use waverust_audio::Mix;
     use waverust_core::{Audio, Clip, MAX_FRAMES, SAMPLE_RATE, Track};
+
+    #[test]
+    fn portable_project_moves_and_missing_sources_can_be_relinked() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source_folder = temp.path().join("original");
+        let project_folder = temp.path().join("portable");
+        std::fs::create_dir(&source_folder)?;
+        std::fs::create_dir(&project_folder)?;
+        let source = source_folder.join("source.wav");
+        let mut track = Track::new("Track".into(), 0);
+        track.clips.push(Clip::new(source.clone(), 0, 0, 64));
+        let session = Session::with_tracks(vec![track]);
+        let library =
+            Library::from([(source.clone(), Arc::new(Audio::new(vec![[0.25, -0.5]; 64])))]);
+        codec::export(&source, &Mix::new(&session, &library))?;
+        let project = project_folder.join("remix.wave");
+        save_portable(&project, &session)?;
+        let moved = temp.path().join("moved");
+        std::fs::rename(project_folder, &moved)?;
+        let (opened, _) = open(&moved.join("remix.wave"))?;
+        let copied = &opened.tracks[0].clips[0].path;
+        assert!(copied.starts_with(moved.canonicalize()?));
+        let replacements = temp.path().join("replacements");
+        std::fs::create_dir(&replacements)?;
+        let replacement = replacements
+            .canonicalize()?
+            .join(copied.file_name().unwrap());
+        std::fs::rename(copied, &replacement)?;
+        let error = open(&moved.join("remix.wave"))
+            .err()
+            .expect("missing audio");
+        assert!(error.to_string().contains("Missing audio source"));
+        let (relinked, _) = open_relinked(&moved.join("remix.wave"), Some(&replacements))?;
+        assert_eq!(relinked.tracks[0].clips[0].path, replacement);
+        assert!(source.is_file());
+        Ok(())
+    }
 
     #[test]
     fn reopens_project_and_exports_trimmed_mix() -> Result<()> {

@@ -122,7 +122,7 @@ impl Studio {
                     self.set_status(errors.join(" · "));
                 }
             }
-            Ok(Job::Opened(path, mut session, audio)) => {
+            Ok(Job::Opened(path, mut session, audio, relinked)) => {
                 self.reset();
                 session.ensure_ids();
                 self.track = session.tracks.first().map(|t| t.id);
@@ -130,13 +130,21 @@ impl Studio {
                 self.session = session;
                 self.path = Some(path.clone());
                 self.events.push(AppEvent::ProjectOpened(path));
-                self.set_status("Project opened");
+                self.dirty = relinked;
+                self.set_status(if relinked {
+                    "Project opened with replacement audio"
+                } else {
+                    "Project opened"
+                });
             }
             Ok(Job::Detected(guess)) => {
                 if guess.is_some() {
                     self.store_undo();
                 }
                 self.set_tempo(guess);
+            }
+            Ok(Job::PortableSaved(path)) => {
+                self.set_status(format!("Saved portable copy {}", display_name(&path)))
             }
             Ok(Job::Exported(path)) => {
                 self.set_status(format!("Exported {}", display_name(&path)));

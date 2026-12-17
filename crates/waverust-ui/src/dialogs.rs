@@ -33,6 +33,12 @@ impl DialogService for RfdDialogs {
             .pick_file()
     }
 
+    fn pick_audio_folder(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose folder containing replacement project audio")
+            .pick_folder()
+    }
+
     fn pick_project_save(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_file_name("Untitled.wave")

@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T11:58:43+01:00 [CODE] WaveRust 0.3.2 adds cached stereo waveform meshes and project schema 2 with relative paths, portable copies and relinking. 45 tests passed, including a moved portable project. Windows cross-built, macOS startup verified.
 - 2026-12-17T11:42:00+01:00 [CODE] Added monitoring master, track pan and levels, ramped mix changes, non-destructive clip effects and RustFFT noise reduction. The original BPM estimator remains active.
 - 2026-12-17T11:29:19+01:00 [CODE] Replaced Rodio with CPAL/rtrb transport, Symphonia decoding, Rubato resampling and Hound export. Verified macOS output, Windows cross-build and 39 tests. Live capture hardware and device hot-unplug are unverified.
 - 2026-12-16T20:52:24+00:00 [USER] [PLANS] Added TODO items for an Audacity-style master volume and live clipping meter, plus stepped per-track dB sliders.
