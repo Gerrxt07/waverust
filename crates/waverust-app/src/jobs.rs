@@ -1,5 +1,9 @@
 use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU32, Ordering},
+    mpsc,
+};
 use waverust_audio::Result;
 use waverust_core::{Audio, Library, Session};
 use waverust_dsp::Tempo;
@@ -19,10 +23,45 @@ pub enum Job {
         Option<Tempo>,
         ImportTarget,
     ),
-    Opened(PathBuf, Session, Library, bool),
+    Opened(Option<PathBuf>, Session, Library, bool, Option<f32>),
+    Autosaved,
     Detected(Option<Tempo>),
-    Exported(PathBuf),
+    ExportReady(PathBuf, waverust_storage::codec::PreparedWav),
     PortableSaved(PathBuf),
+}
+
+#[derive(Default)]
+pub struct JobProgress {
+    stopped: AtomicBool,
+    fraction: AtomicU32,
+}
+
+impl JobProgress {
+    pub fn report(&self, done: usize, total: usize) -> Result<()> {
+        self.report_fraction(done as f32 / total.max(1) as f32)
+    }
+
+    pub fn report_fraction(&self, fraction: f32) -> Result<()> {
+        self.fraction
+            .store(fraction.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.check()
+    }
+
+    pub fn check(&self) -> Result<()> {
+        if self.stopped.load(Ordering::Acquire) {
+            Err("Operation cancelled".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.stopped.store(true, Ordering::Release);
+    }
+
+    pub fn fraction(&self) -> f32 {
+        f32::from_bits(self.fraction.load(Ordering::Relaxed))
+    }
 }
 
 pub fn spawn_job(

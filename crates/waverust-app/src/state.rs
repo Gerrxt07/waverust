@@ -62,6 +62,11 @@ pub struct Studio {
     pub range_tool: bool,
     pub pending: Option<mpsc::Receiver<Result<Job>>>,
     pub events: Vec<AppEvent>,
+    pub job_progress: Option<Arc<crate::jobs::JobProgress>>,
+    pub wav_options: storage::codec::WavOptions,
+    pub export_selected_track: bool,
+    pub export_selected_range: bool,
+    pub export_warning: Option<(PathBuf, storage::codec::PreparedWav)>,
     pub(crate) notifier: Arc<dyn RepaintNotifier>,
     pub(crate) audio_opener: AudioOpener,
     pub(crate) output: Option<Box<dyn AudioEngine>>,
@@ -69,6 +74,7 @@ pub struct Studio {
     pub(crate) undo: Vec<Session>,
     pub(crate) redo: Vec<Session>,
     pub(crate) clipboard: Vec<Clip>,
+    pub(crate) recovery: crate::recovery::Recovery,
 }
 
 impl Studio {
@@ -118,6 +124,11 @@ impl Studio {
             range_tool: false,
             pending: None,
             events: Vec::new(),
+            job_progress: None,
+            wav_options: Default::default(),
+            export_selected_track: false,
+            export_selected_range: false,
+            export_warning: None,
             notifier,
             audio_opener,
             output: None,
@@ -125,6 +136,7 @@ impl Studio {
             undo: Vec::new(),
             redo: Vec::new(),
             clipboard: Vec::new(),
+            recovery: Default::default(),
         }
     }
 
@@ -145,6 +157,37 @@ impl Studio {
         let rx = spawn_job(&self.notifier, work);
         self.set_status(label);
         self.pending = Some(rx);
+    }
+
+    pub fn controlled_job(
+        &mut self,
+        label: &str,
+        work: impl FnOnce(Arc<crate::jobs::JobProgress>) -> Result<Job> + Send + 'static,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+        let progress = Arc::new(crate::jobs::JobProgress::default());
+        let control = Arc::clone(&progress);
+        self.job(label, move || work(control));
+        self.job_progress = Some(progress);
+    }
+
+    pub fn finish_wav_export(&mut self, confirm: bool) {
+        let Some((path, wav)) = self.export_warning.take() else {
+            return;
+        };
+        if !confirm {
+            self.set_status("Export cancelled");
+            return;
+        }
+        match wav.persist(&path) {
+            Ok(()) => {
+                self.set_status(format!("Exported {}", waverust_core::display_name(&path)));
+                self.events.push(AppEvent::Exported(path));
+            }
+            Err(error) => self.set_status(format!("Could not export WAV: {error}")),
+        }
     }
 
     pub fn persist_preferences(&mut self) {
@@ -201,6 +244,8 @@ impl Studio {
     }
 
     pub fn reset(&mut self) {
+        self.clear_recovery();
+        self.export_warning = None;
         self.pause();
         self.session = Session::default();
         self.audio.clear();

@@ -22,6 +22,41 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     palette.card_frame().show(ui, |ui| {
+                        ui.label(RichText::new("Project files").strong().size(13.0));
+                        changed |= checkbox(ui, &palette, &mut studio.preferences.autosave, "Create recovery snapshots").changed();
+                        changed |= checkbox(ui, &palette, &mut studio.preferences.project_backups, "Keep previous saved version (.wave.bak)").changed();
+                    });
+                    palette.card_frame().show(ui, |ui| {
+                        use waverust_storage::codec::WavEncoding;
+                        ui.label(RichText::new("WAV export").strong().size(13.0));
+                        let options = &mut studio.wav_options;
+                        egui::ComboBox::from_id_salt("wav_rate")
+                            .selected_text(format!("{} Hz", options.sample_rate))
+                            .show_ui(ui, |ui| {
+                                for rate in [44_100, 48_000, 88_200, 96_000] {
+                                    ui.selectable_value(&mut options.sample_rate, rate, format!("{rate} Hz"));
+                                }
+                            });
+                        egui::ComboBox::from_id_salt("wav_encoding")
+                            .selected_text(match options.encoding {
+                                WavEncoding::Pcm16 => "16-bit PCM",
+                                WavEncoding::Pcm24 => "24-bit PCM",
+                                WavEncoding::Float32 => "32-bit float",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut options.encoding, WavEncoding::Pcm16, "16-bit PCM");
+                                ui.selectable_value(&mut options.encoding, WavEncoding::Pcm24, "24-bit PCM");
+                                ui.selectable_value(&mut options.encoding, WavEncoding::Float32, "32-bit float");
+                            });
+                        ui.add_enabled_ui(options.encoding != WavEncoding::Float32, |ui| {
+                            checkbox(ui, &palette, &mut options.dither, "Dither integer PCM");
+                        });
+                        checkbox(ui, &palette, &mut options.mono, "Export mono");
+                        checkbox(ui, &palette, &mut studio.export_selected_track, "Selected track only");
+                        checkbox(ui, &palette, &mut studio.export_selected_range, "Selected time range only");
+                    });
+
+                    palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Audio output").strong().size(13.0));
                         let mut db = studio.preferences.master_db;
                         let master = ui.add(egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))

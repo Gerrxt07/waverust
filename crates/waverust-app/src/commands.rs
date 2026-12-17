@@ -24,26 +24,35 @@ impl Studio {
         }
         let estimate = self.session.end() == 0 && matches!(target, ImportTarget::NewTracks { .. });
         let mut cache = self.audio.clone();
-        self.job("Reading audio…", move || {
+        self.controlled_job("Reading audio…", move |progress| {
             let mut imported = Vec::new();
             let mut errors = Vec::new();
             let mut remaining = storage::MAX_PROJECT_AUDIO
                 .saturating_sub(cache.values().map(|file| file.frames.len()).sum());
-            for path in paths {
+            let total = paths.len();
+            for (index, path) in paths.into_iter().enumerate() {
+                progress.report(index, total)?;
                 if let Some(file) = cache.get(&path) {
                     imported.push((path, file.clone()));
                     continue;
                 }
-                match storage::decode(&path, remaining) {
-                    Ok(file) => {
+                match storage::codec::decode_controlled(&path, remaining, storage::codec::ResamplingQuality::High, |decoded, length| {
+                    let file = length.map_or(0.0, |length| (decoded as f32 / length as f32).min(1.0));
+                    progress.report_fraction((index as f32 + file) / total as f32)
+                }) {
+                    Ok((file, _metadata)) => {
                         remaining -= file.frames.len();
                         let file = Arc::new(file);
                         cache.insert(path.clone(), file.clone());
                         imported.push((path, file));
                     }
-                    Err(error) => errors.push(format!("{}: {error}", display_name(&path))),
+                    Err(error) => {
+                        progress.check()?;
+                        errors.push(format!("{}: {error}", display_name(&path)));
+                    },
                 }
             }
+            progress.report(total, total)?;
             let guess = if estimate {
                 imported
                     .iter()
@@ -52,6 +61,7 @@ impl Studio {
             } else {
                 None
             };
+            progress.check()?;
             Ok(Job::Imported(imported, errors, guess, target))
         });
     }
@@ -134,11 +144,25 @@ impl Studio {
                 self.set_status("Choose a destination outside the project source files");
                 return;
             }
-            match storage::save(&path, &self.session) {
+            if self.preferences.project_backups {
+                let mut backup = path.as_os_str().to_os_string();
+                backup.push(".bak");
+                if self.is_audio_path(std::path::Path::new(&backup)) {
+                    self.set_status("Project backup path conflicts with a source audio file");
+                    return;
+                }
+            }
+            match storage::project::save_with_options(
+                &path,
+                &self.session,
+                self.preferences.master_db,
+                self.preferences.project_backups,
+            ) {
                 Ok(()) => {
                     self.set_status(format!("Saved {}", display_name(&path)));
                     self.path = Some(path.clone());
                     self.dirty = false;
+                    self.clear_recovery();
                     self.events.push(AppEvent::ProjectSaved(path));
                 }
                 Err(error) => self.set_status(format!("Could not save project: {error}")),
@@ -179,10 +203,29 @@ impl Studio {
                         None
                     };
                     self.job("Opening project…", move || {
-                        let (session, audio) =
-                            storage::project::open_relinked(&path, replacement.as_deref())?;
-                        Ok(Job::Opened(path, session, audio, replacement.is_some()))
+                        let (session, audio, master) =
+                            storage::project::open_project(&path, replacement.as_deref())?;
+                        Ok(Job::Opened(
+                            Some(path),
+                            session,
+                            audio,
+                            replacement.is_some(),
+                            master,
+                        ))
                     });
+                }
+            }
+            Action::Recover => {
+                if let Some(path) = crate::recovery::latest() {
+                    if self.allow_discard(dialogs) {
+                        self.job("Recovering project…", move || {
+                            let (session, audio, master) =
+                                storage::project::open_project(&path, None)?;
+                            Ok(Job::Opened(None, session, audio, true, master))
+                        });
+                    }
+                } else {
+                    self.set_status("No recovery snapshot found");
                 }
             }
             Action::New => {
@@ -199,29 +242,58 @@ impl Studio {
                         self.set_status("Choose a new project destination for the portable copy");
                     } else {
                         let session = self.session.clone();
+                        let db = self.preferences.master_db;
                         self.job("Copying project audio…", move || {
-                            storage::project::save_portable(&path, &session)?;
+                            storage::project::save_portable_with_master(&path, &session, Some(db))?;
                             Ok(Job::PortableSaved(path))
                         });
                     }
                 }
             }
             Action::Export => {
-                if self.session.end() > 0
-                    && let Some(path) = dialogs.pick_wav_export()
-                {
+                if self.export_warning.is_some() {
+                    return;
+                }
+                let mut session = self.session.clone();
+                if self.export_selected_track {
+                    let Some(track) = self.track else {
+                        self.set_status("Select a track to export");
+                        return;
+                    };
+                    session.tracks.retain(|candidate| candidate.id == track);
+                }
+                let end = session.end();
+                let range = if self.export_selected_range {
+                    let Some((start, stop)) = self.range else {
+                        self.set_status("Select a timeline range to export");
+                        return;
+                    };
+                    start..stop
+                } else {
+                    0..end
+                };
+                if range.is_empty() {
+                    self.set_status("The export range contains no project audio");
+                    return;
+                }
+                if let Some(path) = dialogs.pick_wav_export() {
                     if self.is_audio_path(&path) || self.path.as_ref() == Some(&path) {
                         self.set_status("Choose a destination outside the project source files");
                         return;
                     }
-                    let mix = Mix::new_with_crossfade(
-                        &self.session,
-                        &self.audio,
-                        self.preferences.auto_crossfade,
-                    );
-                    self.job("Rendering WAV…", move || {
-                        storage::export(&path, &mix)?;
-                        Ok(Job::Exported(path))
+                    let options = self.wav_options;
+                    let audio = self.audio.clone();
+                    let crossfade = self.preferences.auto_crossfade;
+                    self.controlled_job("Rendering WAV…", move |progress| {
+                        let mix = Mix::new_with_crossfade(&session, &audio, crossfade);
+                        let prepared = storage::codec::prepare_wav(
+                            &path,
+                            &mix,
+                            range,
+                            options,
+                            |done, total| progress.report(done, total),
+                        )?;
+                        Ok(Job::ExportReady(path, prepared))
                     });
                 }
             }

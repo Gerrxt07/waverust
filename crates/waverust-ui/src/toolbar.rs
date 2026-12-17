@@ -80,6 +80,7 @@ pub fn command_bars(
                             Action::New,
                             Action::Open,
                             Action::OpenRelink,
+                            Action::Recover,
                             Action::Import,
                             Action::Save,
                             Action::SaveAs,
@@ -306,7 +307,15 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
             ui.spacing_mut().interact_size.y = 18.0;
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if studio.pending.is_some() {
+                if let Some(progress) = &studio.job_progress {
+                    ui.add_sized(
+                        [92.0, 14.0],
+                        egui::ProgressBar::new(progress.fraction()).show_percentage(),
+                    );
+                    if ui.small_button("Cancel").clicked() {
+                        progress.cancel();
+                    }
+                } else if studio.pending.is_some() {
                     ui.spinner();
                 }
                 if let Some((from, to)) = studio.range {

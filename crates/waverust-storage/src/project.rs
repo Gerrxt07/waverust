@@ -9,6 +9,8 @@ use waverust_core::{Library, Session, built_in};
 struct Project {
     version: u32,
     session: Session,
+    #[serde(default)]
+    master_db: Option<f32>,
 }
 
 const VERSION: u32 = 2;
@@ -50,6 +52,27 @@ fn virtual_source(path: &Path) -> bool {
 }
 
 pub fn save(path: &Path, session: &Session) -> Result<()> {
+    write_project(path, session, None, false)
+}
+
+pub fn save_with_options(
+    path: &Path,
+    session: &Session,
+    master_db: f32,
+    backup: bool,
+) -> Result<()> {
+    write_project(path, session, Some(master_db), backup)
+}
+
+fn write_project(
+    path: &Path,
+    session: &Session,
+    master_db: Option<f32>,
+    backup: bool,
+) -> Result<()> {
+    if master_db.is_some_and(|db| !(-60.0..=0.0).contains(&db)) {
+        return Err("Invalid project master volume".into());
+    }
     let directory = project_folder(path).canonicalize()?;
     let mut session = session.clone();
     for source in source_paths(&mut session) {
@@ -57,16 +80,34 @@ pub fn save(path: &Path, session: &Session) -> Result<()> {
             *source = relative.to_owned();
         }
     }
+    if backup && path.is_file() {
+        let mut backup_name = path.as_os_str().to_os_string();
+        backup_name.push(".bak");
+        let backup_path = PathBuf::from(backup_name);
+        let mut temporary = files::temporary(&backup_path)?;
+        std::io::copy(&mut std::fs::File::open(path)?, temporary.as_file_mut())?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(backup_path)?;
+    }
     files::write(
         path,
         &Project {
             version: VERSION,
             session,
+            master_db,
         },
     )
 }
 
 pub fn save_portable(path: &Path, session: &Session) -> Result<()> {
+    save_portable_with_master(path, session, None)
+}
+
+pub fn save_portable_with_master(
+    path: &Path,
+    session: &Session,
+    master_db: Option<f32>,
+) -> Result<()> {
     let directory = project_folder(path).canonicalize()?;
     let audio_dir = tempfile::Builder::new()
         .prefix("WaveRust-audio-")
@@ -90,21 +131,32 @@ pub fn save_portable(path: &Path, session: &Session) -> Result<()> {
         copies.insert(source.clone(), copy.clone());
         *source = copy;
     }
-    save(path, &session)?;
+    write_project(path, &session, master_db, false)?;
     let _ = audio_dir.keep();
     Ok(())
 }
 
 pub fn open(path: &Path) -> Result<(Session, Library)> {
-    open_relinked(path, None)
+    open_project(path, None).map(|(session, library, _)| (session, library))
 }
 
 /// Resolve missing sources against an explicitly selected folder, by exact filename.
 pub fn open_relinked(path: &Path, replacement_folder: Option<&Path>) -> Result<(Session, Library)> {
+    open_project(path, replacement_folder).map(|(session, library, _)| (session, library))
+}
+
+pub fn open_project(
+    path: &Path,
+    replacement_folder: Option<&Path>,
+) -> Result<(Session, Library, Option<f32>)> {
     let Project {
         version,
         mut session,
+        master_db,
     } = files::read(path)?;
+    if master_db.is_some_and(|db| !(-60.0..=0.0).contains(&db)) {
+        return Err("Invalid project master volume".into());
+    }
     match version {
         1 => { /* Legacy source paths are absolute; serde supplies newer clip fields. */ }
         VERSION => {
@@ -188,7 +240,7 @@ pub fn open_relinked(path: &Path, replacement_folder: Option<&Path>) -> Result<(
     if !session.validate(&files) {
         return Err("Project contains invalid clip ranges or track settings".into());
     }
-    Ok((session, files))
+    Ok((session, files, master_db))
 }
 
 #[cfg(test)]
@@ -196,6 +248,22 @@ mod tests {
     use super::*;
     use waverust_audio::Mix;
     use waverust_core::{Audio, Clip, MAX_FRAMES, SAMPLE_RATE, Track};
+
+    #[test]
+    fn backup_keeps_previous_saved_project_and_master_settings() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let project = directory.path().join("mix.wave");
+        let mut session = Session::default();
+        session.bpm = 112.0;
+        save_with_options(&project, &session, -14.0, true)?;
+        session.bpm = 118.0;
+        save_with_options(&project, &session, -7.0, true)?;
+        let (current, _, current_db) = open_project(&project, None)?;
+        let (backup, _, backup_db) = open_project(&directory.path().join("mix.wave.bak"), None)?;
+        assert_eq!((current.bpm, current_db), (118.0, Some(-7.0)));
+        assert_eq!((backup.bpm, backup_db), (112.0, Some(-14.0)));
+        Ok(())
+    }
 
     #[test]
     fn portable_project_moves_and_missing_sources_can_be_relinked() -> Result<()> {

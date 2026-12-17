@@ -170,30 +170,30 @@
 - [x] Add a portable project mode that includes source audio files.
 - [x] Preserve original audio files during all editing operations.
 - [x] Persist clip gain, fades and DSP effect settings.
-- [ ] Persist track and master mixer settings.
-- [ ] Add automatic project saving.
-- [ ] Add crash recovery.
-- [ ] Add optional project backups.
+- [x] Persist track and master mixer settings.
+- [x] Add automatic project saving.
+- [x] Add crash recovery.
+- [x] Add optional project backups.
 - [x] Preserve atomic project saving.
 - [x] Validate project files before loading audio resources.
 - [x] Verify compatibility with projects created by earlier WaveRust versions.
 
 ## 9. Import and export
 
-- [ ] Preserve existing WAV, MP3, FLAC, Ogg Vorbis and AAC import support.
-- [ ] Add audio metadata extraction.
+- [x] Preserve existing WAV, MP3, FLAC, Ogg Vorbis and AAC import support.
+- [x] Add audio metadata extraction.
 - [ ] Improve handling of invalid or corrupted audio files.
-- [ ] Add import and export progress indicators.
-- [ ] Support cancellation of long-running operations.
-- [ ] Add configurable WAV sample rates.
-- [ ] Add 16-bit, 24-bit and 32-bit floating-point WAV export.
-- [ ] Add optional dithering for integer PCM export.
-- [ ] Add mono and stereo export options.
-- [ ] Add export of selected tracks and timeline ranges.
+- [x] Add import and export progress indicators.
+- [x] Support cancellation of audio import and WAV export.
+- [x] Add configurable WAV sample rates.
+- [x] Add 16-bit, 24-bit and 32-bit floating-point WAV export.
+- [x] Add optional dithering for integer PCM export.
+- [x] Add mono and stereo export options.
+- [x] Add export of selected tracks and timeline ranges.
 - [ ] Evaluate FLAC export.
 - [ ] Evaluate MP3 and Ogg Vorbis export using dedicated encoders.
-- [ ] Add clipping warnings before export.
-- [ ] Keep offline rendering independent of the selected playback device.
+- [x] Ask for confirmation before replacing the output file if rendered WAV samples clip.
+- [x] Keep offline rendering independent of the selected playback device.
 
 ## 10. Undo and redo
 

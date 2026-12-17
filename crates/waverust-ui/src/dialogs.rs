@@ -29,7 +29,7 @@ impl DialogService for RfdDialogs {
 
     fn pick_project_open(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .add_filter("WaveRust project", &["wave"])
+            .add_filter("WaveRust project", &["wave", "bak"])
             .pick_file()
     }
 

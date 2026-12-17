@@ -57,6 +57,10 @@ impl WaveRustApp {
 impl eframe::App for WaveRustApp {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.studio.poll();
+        self.studio.autosave();
+        if self.studio.dirty && self.studio.preferences.autosave {
+            ctx.request_repaint_after(std::time::Duration::from_secs(2));
+        }
         if self.studio.playing || self.studio.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(32));
         }
@@ -98,6 +102,29 @@ impl eframe::App for WaveRustApp {
             &palette,
             &mut command,
         );
+        if let Some((_, wav)) = &self.studio.export_warning {
+            let peak = 20.0 * wav.peak.log10();
+            let mut decision = None;
+            egui::Window::new("WAV export clipping")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(format!(
+                        "Peak {peak:+.1} dBFS. The WAV clips samples above 0 dBFS."
+                    ));
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            decision = Some(false);
+                        }
+                        if ui.button("Export anyway").clicked() {
+                            decision = Some(true);
+                        }
+                    });
+                });
+            if let Some(confirm) = decision {
+                self.studio.finish_wav_export(confirm);
+            }
+        }
         toolbar::status_bar(&self.studio, ctx, &palette);
 
         egui::CentralPanel::default()

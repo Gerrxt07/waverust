@@ -58,6 +58,15 @@ pub fn decode_with_metadata(
     remaining: usize,
     quality: ResamplingQuality,
 ) -> Result<(Audio, AudioMetadata)> {
+    decode_controlled(path, remaining, quality, |_, _| Ok(()))
+}
+
+pub fn decode_controlled(
+    path: &Path,
+    remaining: usize,
+    quality: ResamplingQuality,
+    mut checkpoint: impl FnMut(u64, Option<u64>) -> Result<()>,
+) -> Result<(Audio, AudioMetadata)> {
     if !path.metadata()?.is_file() {
         return Err("Audio must be a regular file".into());
     }
@@ -90,6 +99,7 @@ pub fn decode_with_metadata(
         .or_else(|| format.tracks().iter().find(supported))
         .ok_or("File contains no supported audio track")?;
     let track_id = track.id;
+    let source_length = track.codec_params.n_frames.filter(|frames| *frames != 0);
     let mut decoder = codecs.make(&track.codec_params, &Default::default())?;
     let limit = MAX_FRAMES.min(remaining);
     let limit_error = if limit == MAX_FRAMES {
@@ -103,6 +113,7 @@ pub fn decode_with_metadata(
     let mut converter = None;
     let mut samples: Option<SampleBuffer<f32>> = None;
     loop {
+        checkpoint(input_count, source_length)?;
         let packet = match format.next_packet() {
             Ok(packet) => packet,
             Err(Error::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
@@ -129,7 +140,7 @@ pub fn decode_with_metadata(
             metadata.source_rate = spec.rate;
             rate = Some(spec.rate);
             if spec.rate != SAMPLE_RATE {
-                converter = Some(Converter::new(spec.rate, quality)?);
+                converter = Some(Converter::new(spec.rate, SAMPLE_RATE, quality)?);
             }
         }
         input_count += decoded.frames() as u64;
@@ -163,6 +174,9 @@ pub fn decode_with_metadata(
     if frames.is_empty() {
         return Err("File contains no decodable audio".into());
     }
+    for frame in &mut frames {
+        *frame = frame.map(clean_sample);
+    }
     metadata.read_tags(format.metadata());
     Ok((Audio::new(frames), metadata))
 }
@@ -182,13 +196,13 @@ struct Converter {
 }
 
 impl Converter {
-    fn new(rate: u32, quality: ResamplingQuality) -> Result<Self> {
+    fn new(rate: u32, output_rate: u32, quality: ResamplingQuality) -> Result<Self> {
         let sinc_len = match quality {
             ResamplingQuality::Fast => 64,
             ResamplingQuality::High => 256,
         };
         let resampler = SincFixedIn::new(
-            f64::from(SAMPLE_RATE) / f64::from(rate),
+            f64::from(output_rate) / f64::from(rate),
             1.0,
             SincInterpolationParameters {
                 sinc_len,
@@ -225,8 +239,7 @@ impl Converter {
             self.resampler
                 .process_into_buffer(&self.input, &mut self.output, None)?;
         // SincFixedIn centers its first interpolated output at the start of the input.
-        frames
-            .extend((0..written).map(|i| [self.output[0][i], self.output[1][i]].map(clean_sample)));
+        frames.extend((0..written).map(|i| [self.output[0][i], self.output[1][i]]));
         for channel in &mut self.input {
             channel.clear();
         }
@@ -234,28 +247,161 @@ impl Converter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum WavEncoding {
+    #[default]
+    Pcm16,
+    Pcm24,
+    Float32,
+}
+
+#[derive(Clone, Copy)]
+pub struct WavOptions {
+    pub sample_rate: u32,
+    pub mono: bool,
+    pub encoding: WavEncoding,
+    pub dither: bool,
+}
+
+impl Default for WavOptions {
+    fn default() -> Self {
+        Self {
+            sample_rate: SAMPLE_RATE,
+            mono: false,
+            encoding: WavEncoding::Pcm16,
+            dither: false,
+        }
+    }
+}
+
 pub fn export(path: &Path, mix: &Mix) -> Result<()> {
+    export_wav(path, mix, 0..mix.end, WavOptions::default(), |_, _| Ok(())).map(|_| ())
+}
+
+pub struct PreparedWav {
+    file: tempfile::NamedTempFile,
+    pub peak: f32,
+}
+
+impl PreparedWav {
+    pub fn persist(self, path: &Path) -> Result<()> {
+        self.file.persist(path)?;
+        Ok(())
+    }
+}
+
+pub fn export_wav(
+    path: &Path,
+    mix: &Mix,
+    range: std::ops::Range<usize>,
+    options: WavOptions,
+    progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<f32> {
+    let prepared = prepare_wav(path, mix, range, options, progress)?;
+    let peak = prepared.peak;
+    prepared.persist(path)?;
+    Ok(peak)
+}
+
+/// Render into a temporary file in the destination directory, without replacing the destination.
+pub fn prepare_wav(
+    path: &Path,
+    mix: &Mix,
+    range: std::ops::Range<usize>,
+    options: WavOptions,
+    mut progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<PreparedWav> {
+    if range.is_empty()
+        || range.end > MAX_FRAMES
+        || ![44_100, 48_000, 88_200, 96_000].contains(&options.sample_rate)
+    {
+        return Err("Invalid WAV export range or sample rate".into());
+    }
+    let frames = range.len();
+    let target =
+        ((frames as u64 * u64::from(options.sample_rate)) / u64::from(SAMPLE_RATE)).max(1) as usize;
+    let (bits, format) = match options.encoding {
+        WavEncoding::Pcm16 => (16, hound::SampleFormat::Int),
+        WavEncoding::Pcm24 => (24, hound::SampleFormat::Int),
+        WavEncoding::Float32 => (32, hound::SampleFormat::Float),
+    };
+    let channels = if options.mono { 1 } else { 2 };
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate: options.sample_rate,
+        bits_per_sample: bits,
+        sample_format: format,
+    };
+    let mut peak = 0.0_f32;
     let mut file = temporary(path)?;
     {
-        let spec = hound::WavSpec {
-            channels: 2,
-            sample_rate: SAMPLE_RATE,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
         let mut writer = hound::WavWriter::new(BufWriter::new(file.as_file_mut()), spec)?;
         let mut block = [[0.0; 2]; BLOCK];
-        for start in (0..mix.end).step_by(BLOCK) {
-            let count = (mix.end - start).min(BLOCK);
-            mix.render(start, &mut block[..count]);
-            for &sample in block[..count].iter().flatten() {
-                writer.write_sample((sample * f32::from(i16::MAX)).round() as i16)?;
+        let mut converted = Vec::new();
+        let mut converter = (options.sample_rate != SAMPLE_RATE)
+            .then(|| Converter::new(SAMPLE_RATE, options.sample_rate, ResamplingQuality::High))
+            .transpose()?;
+        let mut written = 0;
+        let mut random = 0x94d049bb_u32;
+        let mut unit = || {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) as f32 / 16_777_216.0
+        };
+        let mut write_frames = |data: &[[f32; 2]]| -> Result<()> {
+            for frame in data.iter().take(target - written) {
+                let samples = if options.mono {
+                    [(frame[0] + frame[1]) * 0.5, 0.0]
+                } else {
+                    *frame
+                };
+                for &sample in &samples[..usize::from(channels)] {
+                    peak = peak.max(sample.abs());
+                    match options.encoding {
+                        WavEncoding::Float32 => writer.write_sample(sample.clamp(-1.0, 1.0))?,
+                        _ => {
+                            let max = if bits == 16 { 32_767.0 } else { 8_388_607.0 };
+                            let dither = if options.dither { unit() - unit() } else { 0.0 };
+                            let pcm = (sample.clamp(-1.0, 1.0) * max + dither)
+                                .round()
+                                .clamp(-max, max) as i32;
+                            if bits == 16 {
+                                writer.write_sample(pcm as i16)?;
+                            } else {
+                                writer.write_sample(pcm)?;
+                            }
+                        }
+                    }
+                }
+                written += 1;
             }
+            Ok(())
+        };
+        for start in range.clone().step_by(BLOCK) {
+            progress(start - range.start, frames)?;
+            let count = (range.end - start).min(BLOCK);
+            mix.render_unclamped(start, &mut block[..count]);
+            if let Some(converter) = &mut converter {
+                for &frame in &block[..count] {
+                    converter.push(frame, &mut converted)?;
+                }
+                write_frames(&converted)?;
+                converted.clear();
+            } else {
+                write_frames(&block[..count])?;
+            }
+        }
+        if let Some(converter) = &mut converter {
+            // A padded block emits the tail delayed by the interpolation window.
+            converter.flush(&mut converted)?;
+            write_frames(&converted)?;
+            converted.clear();
+            converter.flush(&mut converted)?;
+            write_frames(&converted)?;
         }
         writer.finalize()?;
     }
-    file.persist(path)?;
-    Ok(())
+    progress(frames, frames)?;
+    Ok(PreparedWav { file, peak })
 }
 
 #[cfg(test)]
@@ -263,9 +409,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wav_options_confirm_clipping_and_preserve_destination_on_cancel() -> Result<()> {
+        use std::{path::PathBuf, sync::Arc};
+        use waverust_core::{Clip, Library, Session, Track};
+        let source = PathBuf::from("stereo.wav");
+        let library = Library::from([(
+            source.clone(),
+            Arc::new(Audio::new(vec![[0.8, 0.6]; 4_800])),
+        )]);
+        let mut track = Track::new("Track".into(), 0);
+        track.gain = 2.0;
+        track.clips.push(Clip::new(source, 0, 0, 4_800));
+        let mix = Mix::new(&Session::with_tracks(vec![track]), &library);
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("export.wav");
+        std::fs::write(&path, "original")?;
+        let range = 1_200..3_600;
+        let mut options = WavOptions {
+            sample_rate: 44_100,
+            mono: true,
+            encoding: WavEncoding::Pcm24,
+            dither: true,
+        };
+        let cancelled = prepare_wav(&path, &mix, range.clone(), options, |done, _| {
+            if done >= BLOCK {
+                Err("Cancelled".into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(cancelled.is_err());
+        assert_eq!(std::fs::read(&path)?, b"original");
+        let prepared = prepare_wav(&path, &mix, range.clone(), options, |_, _| Ok(()))?;
+        assert!(prepared.peak > 1.0);
+        assert_eq!(std::fs::read(&path)?, b"original");
+        prepared.persist(&path)?;
+        let wav = hound::WavReader::open(&path)?;
+        assert_eq!(wav.spec().channels, 1);
+        assert_eq!(wav.spec().sample_rate, 44_100);
+        assert_eq!(wav.spec().bits_per_sample, 24);
+        assert_eq!(wav.duration(), 2205);
+        drop(wav);
+        options.encoding = WavEncoding::Float32;
+        options.mono = false;
+        export_wav(&path, &mix, range, options, |_, _| Ok(()))?;
+        let wav = hound::WavReader::open(&path)?;
+        assert_eq!(wav.spec().channels, 2);
+        assert_eq!(wav.spec().sample_format, hound::SampleFormat::Float);
+        assert_eq!(wav.duration(), 2205);
+        Ok(())
+    }
+
+    #[test]
     fn resampling_keeps_impulses_aligned_across_input_blocks() -> Result<()> {
         let rate = 24_000;
-        let mut converter = Converter::new(rate, ResamplingQuality::High)?;
+        let mut converter = Converter::new(rate, SAMPLE_RATE, ResamplingQuality::High)?;
         let mut frames = Vec::new();
         for index in 0..2048 {
             converter.push([if index == 1024 { 1.0 } else { 0.0 }, 0.0], &mut frames)?;

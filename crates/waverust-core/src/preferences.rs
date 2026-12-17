@@ -6,6 +6,7 @@ pub enum Action {
     Import,
     Open,
     OpenRelink,
+    Recover,
     Save,
     SaveAs,
     SavePortable,
@@ -43,10 +44,11 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::Import,
         Self::Open,
         Self::OpenRelink,
+        Self::Recover,
         Self::Save,
         Self::SaveAs,
         Self::SavePortable,
@@ -88,6 +90,7 @@ impl Action {
             Self::Import => "Import audio",
             Self::Open => "Open project",
             Self::OpenRelink => "Open and relink audio",
+            Self::Recover => "Recover latest autosave",
             Self::Save => "Save project",
             Self::SaveAs => "Save project as",
             Self::SavePortable => "Save portable copy",
@@ -294,6 +297,8 @@ pub struct Preferences {
     pub audio_buffer_frames: Option<u32>,
     pub loop_playback: bool,
     pub master_db: f32,
+    pub autosave: bool,
+    pub project_backups: bool,
     #[serde(default)]
     fine_move_shortcuts: bool,
 }
@@ -322,6 +327,8 @@ impl Default for Preferences {
             audio_buffer_frames: None,
             loop_playback: false,
             master_db: 0.0,
+            autosave: true,
+            project_backups: false,
             fine_move_shortcuts: true,
         }
     }
@@ -343,6 +350,9 @@ impl Preferences {
     }
 
     pub fn migrate(&mut self) {
+        if !(-60.0..=0.0).contains(&self.master_db) {
+            self.master_db = 0.0;
+        }
         if !self.fine_move_shortcuts {
             for action in [
                 Action::NudgeLeft,

@@ -27,6 +27,7 @@ impl Studio {
     }
 
     pub fn set_master_db(&mut self, db: f32) {
+        self.dirty |= self.preferences.master_db != db;
         self.preferences.master_db = db;
         if let Some(output) = self.output.as_deref_mut() {
             output.set_master_db(db);
@@ -77,6 +78,14 @@ impl Studio {
             }
         };
         self.pending = None;
+        if self
+            .job_progress
+            .take()
+            .is_some_and(|progress| progress.check().is_err())
+        {
+            self.set_status("Operation cancelled");
+            return;
+        }
         match result {
             Err(error) => self.set_status(error.to_string()),
             Ok(Job::Imported(files, errors, guess, target)) => {
@@ -122,20 +131,30 @@ impl Studio {
                     self.set_status(errors.join(" · "));
                 }
             }
-            Ok(Job::Opened(path, mut session, audio, relinked)) => {
+            Ok(Job::Opened(path, mut session, audio, changed, master)) => {
+                if path.is_none() {
+                    self.preserve_recovery();
+                }
                 self.reset();
                 session.ensure_ids();
                 self.track = session.tracks.first().map(|t| t.id);
                 self.audio = audio;
                 self.session = session;
-                self.path = Some(path.clone());
-                self.events.push(AppEvent::ProjectOpened(path));
-                self.dirty = relinked;
-                self.set_status(if relinked {
-                    "Project opened with replacement audio"
+                if let Some(db) = master {
+                    self.set_master_db(db);
+                }
+                self.path.clone_from(&path);
+                self.dirty = changed;
+                if let Some(path) = path {
+                    self.events.push(AppEvent::ProjectOpened(path));
+                    self.set_status(if changed {
+                        "Project opened with replacement audio"
+                    } else {
+                        "Project opened"
+                    });
                 } else {
-                    "Project opened"
-                });
+                    self.set_status("Recovered project. Use Save to choose a project file.");
+                }
             }
             Ok(Job::Detected(guess)) => {
                 if guess.is_some() {
@@ -143,12 +162,18 @@ impl Studio {
                 }
                 self.set_tempo(guess);
             }
+            Ok(Job::Autosaved) => {}
             Ok(Job::PortableSaved(path)) => {
                 self.set_status(format!("Saved portable copy {}", display_name(&path)))
             }
-            Ok(Job::Exported(path)) => {
-                self.set_status(format!("Exported {}", display_name(&path)));
-                self.events.push(AppEvent::Exported(path));
+            Ok(Job::ExportReady(path, wav)) => {
+                let clips = wav.peak > 1.0;
+                self.export_warning = Some((path, wav));
+                if clips {
+                    self.set_status("WAV export is waiting for clipping confirmation");
+                } else {
+                    self.finish_wav_export(true);
+                }
             }
         }
     }

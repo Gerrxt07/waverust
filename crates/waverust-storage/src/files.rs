@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use waverust_audio::Result;
 
+const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
+
 pub fn preferences_path() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let path = std::env::var_os("APPDATA").map(PathBuf::from);
@@ -14,10 +16,11 @@ pub fn preferences_path() -> Option<PathBuf> {
 }
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    const LIMIT: u64 = 8 * 1024 * 1024;
     let mut bytes = Vec::new();
-    File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
+    File::open(path)?
+        .take(MAX_JSON_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_JSON_BYTES {
         return Err("File exceeds the project size limit".into());
     }
     Ok(serde_json::from_slice(&bytes)?)
@@ -35,6 +38,10 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     let mut file = temporary(path)?;
     serde_json::to_writer_pretty(file.as_file_mut(), value)?;
     file.flush()?;
+    if file.as_file().metadata()?.len() > MAX_JSON_BYTES {
+        return Err("File exceeds the project size limit".into());
+    }
+    file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
 }

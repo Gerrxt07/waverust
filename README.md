@@ -82,6 +82,25 @@ filename. Save the reopened project to keep the new paths.
 WaveRust 0.3.2 reads schema 1 and saves schema 2 with support for paths relative
 to the project folder. Use a portable copy when sharing a project across computers.
 
+## Recover a project
+
+WaveRust writes a separate recovery snapshot every 30 seconds while a project has
+unsaved edits. Use **File → Recover latest autosave** and then **Save** to choose
+a destination for the recovered project. **Settings → Project files** controls
+recovery snapshots and can keep the previous save as a sibling `.wave.bak` file.
+The project stores track mixer settings and its monitoring master level.
+
+## WAV export options
+
+Set **Settings → WAV export** before using **File → Export WAV**. Choose
+44.1, 48, 88.2 or 96 kHz, mono or stereo, and 16-bit PCM, 24-bit PCM or 32-bit
+float. Dither applies only to integer PCM. The track and time-range options
+export the current selection and preserve timeline timing within the range.
+
+Import and export show progress with a cancel button in the status bar.
+If the rendered WAV exceeds 0 dBFS, WaveRust waits for confirmation before
+replacing the destination. Cancelling leaves the destination file intact.
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

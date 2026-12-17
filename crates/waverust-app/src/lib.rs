@@ -5,6 +5,7 @@ pub mod events;
 pub mod jobs;
 pub mod playback;
 pub mod ports;
+mod recovery;
 pub mod state;
 
 pub use events::AppEvent;
