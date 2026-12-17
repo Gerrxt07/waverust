@@ -1,8 +1,11 @@
 use crate::widgets::fader;
 use eframe::egui;
 use waverust_app::{Studio, effects::EffectEdit};
-use waverust_core::ClipId;
 use waverust_core::history::Gesture;
+use waverust_core::{
+    ClipId,
+    model::{Dynamics, TrackEffects},
+};
 
 #[derive(Clone)]
 struct Editor {
@@ -112,13 +115,7 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                 .zip(["Low", "Mid", "High"])
                 .enumerate()
             {
-                let band = fader(
-                    ui,
-                    true,
-                    egui::Slider::new(db, -18.0..=18.0)
-                        .suffix(" dB")
-                        .text(label),
-                );
+                let band = eq_fader(ui, db, label);
                 if band.changed() {
                     changed = true;
                     gesture = (band.dragged() || band.drag_stopped())
@@ -207,4 +204,64 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         }
     }
     ui.data_mut(|data| data.insert_temp(editor_id, editor));
+}
+
+pub fn dynamics_controls(ui: &mut egui::Ui, settings: &mut Dynamics) -> bool {
+    ui.checkbox(&mut settings.compressor, "Compressor");
+    let mut drag = false;
+    ui.add_enabled_ui(settings.compressor, |ui| {
+        let threshold = fader(
+            ui,
+            true,
+            egui::Slider::new(&mut settings.threshold_db, -60.0..=0.0)
+                .text("Threshold")
+                .suffix(" dBFS"),
+        );
+        let ratio = fader(
+            ui,
+            true,
+            egui::Slider::new(&mut settings.ratio, 1.0..=20.0)
+                .text("Ratio")
+                .suffix(":1"),
+        );
+        drag |= threshold.dragged()
+            || threshold.drag_stopped()
+            || ratio.dragged()
+            || ratio.drag_stopped();
+    });
+    ui.separator();
+    ui.checkbox(&mut settings.limiter, "Limiter");
+    let ceiling = fader(
+        ui,
+        settings.limiter,
+        egui::Slider::new(&mut settings.ceiling_db, -12.0..=0.0)
+            .text("Ceiling")
+            .suffix(" dBFS"),
+    );
+    drag |= ceiling.dragged() || ceiling.drag_stopped();
+    drag
+}
+
+pub fn track_menu(ui: &mut egui::Ui, effects: &mut TrackEffects) -> bool {
+    let mut drag = false;
+    ui.menu_button("3-band EQ", |ui| {
+        for (db, label) in effects.eq_db.iter_mut().zip(["Low", "Mid", "High"]) {
+            let band = eq_fader(ui, db, label);
+            drag |= band.dragged() || band.drag_stopped();
+        }
+    });
+    ui.menu_button("Dynamics", |ui| {
+        drag |= dynamics_controls(ui, &mut effects.dynamics);
+    });
+    drag
+}
+
+fn eq_fader(ui: &mut egui::Ui, db: &mut f32, label: &str) -> egui::Response {
+    fader(
+        ui,
+        true,
+        egui::Slider::new(db, -18.0..=18.0)
+            .suffix(" dB")
+            .text(label),
+    )
 }

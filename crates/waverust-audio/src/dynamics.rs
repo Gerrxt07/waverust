@@ -1,7 +1,8 @@
 use waverust_core::{Frame, SAMPLE_RATE, model::Dynamics};
 
-/// Stereo-linked master dynamics for a continuous stream of project frames.
-pub struct MasterDynamics {
+/// Stereo-linked dynamics for a continuous stream of project frames.
+#[derive(Clone)]
+pub struct DynamicsProcessor {
     settings: Dynamics,
     threshold: f32,
     slope: f32,
@@ -12,7 +13,7 @@ pub struct MasterDynamics {
     release: f32,
 }
 
-impl MasterDynamics {
+impl DynamicsProcessor {
     pub fn new(settings: Dynamics) -> Self {
         let coefficient = |seconds: f32| 1.0 - (-1.0 / (seconds * SAMPLE_RATE as f32)).exp();
         let mut processor = Self {
@@ -42,8 +43,14 @@ impl MasterDynamics {
         }
     }
 
+    pub fn update_settings(&mut self, settings: Dynamics) {
+        if self.settings != settings {
+            self.set_settings(settings);
+        }
+    }
+
     pub fn process(&mut self, frames: &mut [Frame]) {
-        if !self.settings.compressor && !self.settings.limiter {
+        if !self.settings.active() {
             return;
         }
         for frame in frames {
@@ -99,7 +106,7 @@ mod tests {
             ratio: 4.0,
             ..Default::default()
         };
-        let mut processor = MasterDynamics::new(settings);
+        let mut processor = DynamicsProcessor::new(settings);
         let mut signal = vec![[1.0, -0.5]; SAMPLE_RATE as usize / 4];
         processor.process(&mut signal[..512]);
         processor.process(&mut signal[512..]);

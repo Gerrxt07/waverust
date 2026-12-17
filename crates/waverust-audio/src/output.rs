@@ -395,7 +395,8 @@ fn build_output<T: SizedSample + FromSample<f32>>(
 // The producer owns the mix and all render state. Device callbacks only consume frames.
 struct Render {
     mix: Mix,
-    dynamics: crate::dynamics::MasterDynamics,
+    dynamics: crate::dynamics::DynamicsProcessor,
+    tracks: crate::mix::TrackMixState,
     frame: usize,
     looped: bool,
     updates: mpsc::Receiver<Mix>,
@@ -412,7 +413,8 @@ struct Render {
 impl Render {
     fn new(mix: Mix, start: usize, looped: bool, updates: mpsc::Receiver<Mix>, rate: u32) -> Self {
         Self {
-            dynamics: crate::dynamics::MasterDynamics::new(mix.dynamics),
+            dynamics: crate::dynamics::DynamicsProcessor::new(mix.dynamics),
+            tracks: Default::default(),
             mix,
             frame: start,
             looped,
@@ -430,11 +432,11 @@ impl Render {
 
     fn project_frame(&mut self) -> Option<Frame> {
         if self.offset == self.valid {
-            let previous = self
-                .updates
-                .try_iter()
-                .last()
-                .map(|mix| std::mem::replace(&mut self.mix, mix));
+            let previous = self.updates.try_iter().last().map(|mix| {
+                let previous = (std::mem::replace(&mut self.mix, mix), self.tracks.clone());
+                self.tracks.update_mix(&self.mix);
+                previous
+            });
             if self.frame >= self.mix.end {
                 if !self.looped || self.mix.end == 0 {
                     return None;
@@ -443,16 +445,20 @@ impl Render {
             }
             self.valid = BLOCK.min(self.mix.end - self.frame);
             let output = &mut self.block[..self.valid];
-            if self.mix.render_unclamped(self.frame, output).is_err() {
+            if self
+                .mix
+                .render_with_state(self.frame, output, &mut self.tracks)
+                .is_err()
+            {
                 self.cache_error = true;
                 return None;
             }
-            if let Some(previous) = previous {
+            if let Some((previous, mut tracks)) = previous {
                 self.dynamics.set_settings(self.mix.dynamics);
                 let ramp = self.valid.min(SAMPLE_RATE as usize / 200);
                 let mut old = [[0.0; 2]; BLOCK];
                 if previous
-                    .render_unclamped(self.frame, &mut old[..ramp])
+                    .render_with_state(self.frame, &mut old[..ramp], &mut tracks)
                     .is_err()
                 {
                     self.cache_error = true;

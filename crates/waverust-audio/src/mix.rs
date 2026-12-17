@@ -1,6 +1,10 @@
-use crate::eq::{Eq, RADIUS};
+use crate::{
+    dynamics::DynamicsProcessor,
+    eq::{Eq, RADIUS},
+};
+use std::collections::HashMap;
 use std::sync::Arc;
-use waverust_core::{Audio, Clip, Frame, Library, Pattern, Session};
+use waverust_core::{Audio, Clip, Frame, Library, Pattern, Session, TrackId, model::Dynamics};
 
 struct Voice {
     audio: Arc<Audio>,
@@ -11,8 +15,31 @@ struct Voice {
     eq: Option<Eq>,
 }
 
-pub struct Mix {
+struct TrackBus {
+    key: (TrackId, usize),
     voices: Vec<Voice>,
+    eq: Option<Eq>,
+    dynamics: Dynamics,
+}
+
+/// Track processor history for one continuous playback or export stream.
+#[derive(Clone, Default)]
+pub struct TrackMixState {
+    dynamics: HashMap<(TrackId, usize), DynamicsProcessor>,
+}
+
+impl TrackMixState {
+    pub fn update_mix(&mut self, mix: &Mix) {
+        self.dynamics.retain(|id, _| {
+            mix.tracks
+                .iter()
+                .any(|bus| bus.key == *id && bus.dynamics.active())
+        });
+    }
+}
+
+pub struct Mix {
+    tracks: Vec<TrackBus>,
     spectral: Option<waverust_dsp::spectral::Spectral>,
     pub end: usize,
     pub dynamics: waverust_core::model::Dynamics,
@@ -27,8 +54,14 @@ impl Mix {
     /// their shared region (the earlier clip fades out, the later clip fades in).
     pub fn new_with_crossfade(session: &Session, audio: &Library, auto_crossfade: bool) -> Self {
         let solo = session.solo_active();
-        let mut voices = Vec::new();
-        for track in session.tracks.iter().filter(|track| track.is_audible(solo)) {
+        let mut tracks = Vec::new();
+        for (index, track) in session
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| track.is_audible(solo))
+        {
+            let mut voices = Vec::new();
             for (index, clip) in track.clips.iter().enumerate() {
                 if clip.effects.silent {
                     continue;
@@ -52,16 +85,26 @@ impl Mix {
                     eq: Eq::new(clip.effects.eq_db),
                 });
             }
+            if !voices.is_empty() {
+                tracks.push(TrackBus {
+                    // Sessions built directly can contain tracks without an allocated ID.
+                    key: (track.id, if track.id == TrackId::NONE { index } else { 0 }),
+                    voices,
+                    eq: Eq::new(track.effects.eq_db),
+                    dynamics: track.effects.dynamics,
+                });
+            }
         }
-        let spectral = voices
+        let spectral = tracks
             .iter()
+            .flat_map(|bus| &bus.voices)
             .any(|voice| {
                 voice.clip.effects.noise_strength > 0.0
                     && !voice.clip.effects.noise_profile.is_empty()
             })
             .then(waverust_dsp::spectral::Spectral::default);
         Self {
-            voices,
+            tracks,
             spectral,
             end: session.end(),
             dynamics: session.dynamics,
@@ -79,15 +122,74 @@ impl Mix {
         if self.render_unclamped(start, output).is_err() {
             output.fill([0.0; 2]);
         }
-        crate::dynamics::MasterDynamics::new(self.dynamics).process(output);
+        DynamicsProcessor::new(self.dynamics).process(output);
         for frame in output {
             *frame = frame.map(|sample| sample.clamp(-1.0, 1.0));
         }
     }
 
     pub fn render_unclamped(&self, start: usize, output: &mut [Frame]) -> std::io::Result<()> {
+        self.render_with_state(start, output, &mut TrackMixState::default())
+    }
+
+    /// Render track effects before applying any master processing.
+    pub fn render_with_state(
+        &self,
+        start: usize,
+        output: &mut [Frame],
+        state: &mut TrackMixState,
+    ) -> std::io::Result<()> {
         output.fill([0.0; 2]);
-        for voice in &self.voices {
+        for bus in &self.tracks {
+            if bus.eq.is_none() && !bus.dynamics.active() {
+                self.sum_voices(bus, start, output)?;
+                continue;
+            }
+            let mut track_output = [[0.0; 2]; crate::output::BLOCK];
+            let mut context = [[0.0; 2]; crate::output::BLOCK + 2 * RADIUS];
+            let mut dynamics = bus.dynamics.active().then(|| {
+                let processor = state
+                    .dynamics
+                    .entry(bus.key)
+                    .or_insert_with(|| DynamicsProcessor::new(bus.dynamics));
+                processor.update_settings(bus.dynamics);
+                processor
+            });
+            for (index, chunk) in output.chunks_mut(crate::output::BLOCK).enumerate() {
+                let start = start + index * crate::output::BLOCK;
+                let signal = &mut track_output[..chunk.len()];
+                if let Some(eq) = &bus.eq {
+                    let context = &mut context[..chunk.len() + 2 * RADIUS];
+                    context.fill([0.0; 2]);
+                    self.sum_voices(
+                        bus,
+                        start.saturating_sub(RADIUS),
+                        &mut context[RADIUS.saturating_sub(start)..],
+                    )?;
+                    eq.process(context, signal);
+                } else {
+                    signal.fill([0.0; 2]);
+                    self.sum_voices(bus, start, signal)?;
+                }
+                if let Some(processor) = dynamics.as_deref_mut() {
+                    processor.process(signal);
+                }
+                for (dst, src) in chunk.iter_mut().zip(signal) {
+                    dst[0] += src[0];
+                    dst[1] += src[1];
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn sum_voices(
+        &self,
+        bus: &TrackBus,
+        start: usize,
+        output: &mut [Frame],
+    ) -> std::io::Result<()> {
+        for voice in &bus.voices {
             self.render_voice(voice, start, output)?;
         }
         Ok(())
@@ -204,6 +306,36 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
     use waverust_core::Track;
+
+    #[test]
+    fn track_compressor_and_eq_are_continuous_across_render_blocks() {
+        let path = PathBuf::from("tone.wav");
+        let length = 4096;
+        let audio = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.5; 2]; length])))]);
+        let mut track = Track::new("Track".into(), 0);
+        track.effects.eq_db = [-6.0, 0.0, 0.0];
+        track.effects.dynamics = Dynamics {
+            compressor: true,
+            threshold_db: -18.0,
+            ratio: 4.0,
+            ..Default::default()
+        };
+        track.clips.push(Clip::new(path, 0, 0, length));
+        let mix = Mix::new(&Session::with_tracks(vec![track]), &audio);
+        let mut complete = vec![[0.0; 2]; length];
+        mix.render_unclamped(0, &mut complete).unwrap();
+        let mut parts = vec![[0.0; 2]; length];
+        let mut state = TrackMixState::default();
+        for (index, frames) in parts.chunks_mut(317).enumerate() {
+            mix.render_with_state(index * 317, frames, &mut state)
+                .unwrap();
+        }
+        assert_eq!(parts, complete);
+        let settled = complete[length - 256][0];
+        let expected =
+            10.0_f32.powf(-18.0 / 20.0) * (0.5_f32 * 10.0_f32.powf(12.0 / 20.0)).powf(0.25);
+        assert!((settled - expected).abs() < 0.001);
+    }
 
     #[test]
     fn split_preserves_render_and_source_offset() {

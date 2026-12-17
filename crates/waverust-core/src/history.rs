@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 pub enum Gesture {
     TrackGain(TrackId),
     TrackPan(TrackId),
+    TrackEffects(TrackId),
     ClipGain(ClipId),
     ClipNoise(ClipId),
     ClipEq(ClipId, usize),

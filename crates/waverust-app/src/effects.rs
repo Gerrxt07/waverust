@@ -2,8 +2,8 @@ use crate::{FadeSide, Studio, jobs::Job};
 use std::path::PathBuf;
 use std::sync::Arc;
 use waverust_core::{
-    Clip, ClipEffects, ClipId,
-    model::{RangeFade, SPECTRAL_WINDOW},
+    Clip, ClipEffects, ClipId, TrackId,
+    model::{RangeFade, SPECTRAL_WINDOW, TrackEffects},
 };
 
 pub enum EffectEdit {
@@ -22,6 +22,23 @@ impl Studio {
             self.session.dynamics = settings;
             self.refresh_playing_mix();
         }
+    }
+
+    pub fn edit_track_effects(&mut self, id: TrackId, settings: TrackEffects, drag: bool) {
+        if self.pending.is_some()
+            || !settings.valid()
+            || self
+                .session
+                .track(id)
+                .is_none_or(|track| track.effects == settings)
+        {
+            return;
+        }
+        self.store_grouped_undo(drag.then_some(waverust_core::history::Gesture::TrackEffects(id)));
+        if let Some(track) = self.session.track_mut(id) {
+            track.effects = settings;
+        }
+        self.refresh_playing_mix();
     }
 
     pub fn edit_clip_effects(

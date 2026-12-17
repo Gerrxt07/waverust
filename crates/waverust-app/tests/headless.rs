@@ -499,3 +499,59 @@ fn selection_fade_spans_clips_and_gaps_and_survives_save() -> waverust_audio::Re
     assert_eq!(render(&session, &library), fade_out);
     Ok(())
 }
+
+#[test]
+fn track_effects_survive_reopen_and_render_only_their_own_track() -> waverust_audio::Result<()> {
+    use waverust_core::model::{Dynamics, TrackEffects};
+
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("Source.wav");
+    let (wav, audio) =
+        storage::codec::prepare_source(&source, 2048, |write| write(&[[0.25, -0.125]; 2048]))?;
+    wav.persist_new(&source)?;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.audio.insert(source.clone(), Arc::new(audio));
+    let processed = studio.session.add_track("Processed".into());
+    let dry = studio.session.add_track("Dry".into());
+    for id in [processed, processed, dry] {
+        studio
+            .session
+            .insert_clip(id, Clip::new(source.clone(), 0, 0, 2048))
+            .unwrap();
+    }
+    let effects = TrackEffects {
+        dynamics: Dynamics {
+            limiter: true,
+            ceiling_db: -12.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    studio.edit_track_effects(processed, effects, false);
+    assert_eq!(
+        studio.session.track(dry).unwrap().effects,
+        TrackEffects::default()
+    );
+    assert_eq!(studio.session.dynamics, Dynamics::default());
+    studio.undo_or_redo(true);
+    assert_eq!(
+        studio.session.track(processed).unwrap().effects,
+        TrackEffects::default()
+    );
+    studio.undo_or_redo(false);
+    assert_eq!(studio.session.track(processed).unwrap().effects, effects);
+
+    let project = dir.path().join("Track FX.wave");
+    storage::save(&project, &studio.session)?;
+    let (session, library) = storage::open(&project)?;
+    assert_eq!(session.track(processed).unwrap().effects, effects);
+    let mix = Mix::new(&session, &library);
+    let path = dir.path().join("Mix.wav");
+    storage::export(&path, &mix)?;
+    let output = storage::decode(&path, 2048)?;
+    let frame = output.read_range(1024..1025)?[0];
+    let expected = 0.25 + 10.0_f32.powf(-12.0 / 20.0);
+    assert!((frame[0] - expected).abs() < 0.0001);
+    assert!((frame[1] + expected * 0.5).abs() < 0.0001);
+    Ok(())
+}

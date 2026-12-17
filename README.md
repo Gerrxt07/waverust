@@ -65,6 +65,11 @@ and the limiter to cap peaks on the combined mix. Adjust the compressor threshol
 and ratio and the limiter ceiling. Both apply in playback and WAV export and are
 saved with the project. The limiter controls sample peaks.
 
+Each track header has an **FX** menu with a three-band EQ, compressor and limiter.
+They process the clips on that track together, after clip effects, gain and pan
+and before the master stage. Track effects are saved in the project and apply in
+preview and WAV export. The clip and master controls remain available.
+
 In **Move** mode, drag a top corner to create a clip fade. Grab the square at
 the top of the fade line to change its length later.
 

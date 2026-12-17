@@ -462,7 +462,8 @@ pub fn prepare_wav(
         let mut converter = (options.sample_rate != SAMPLE_RATE)
             .then(|| Converter::new(SAMPLE_RATE, options.sample_rate, ResamplingQuality::High))
             .transpose()?;
-        let mut dynamics = waverust_audio::dynamics::MasterDynamics::new(mix.dynamics);
+        let mut dynamics = waverust_audio::dynamics::DynamicsProcessor::new(mix.dynamics);
+        let mut tracks = waverust_audio::mix::TrackMixState::default();
         let mut written = 0;
         let mut random = 0x94d049bb_u32;
         let mut unit = || {
@@ -470,7 +471,7 @@ pub fn prepare_wav(
             (random >> 8) as f32 / 16_777_216.0
         };
         let mut write_frames = |data: &[[f32; 2]],
-                                dynamics: &waverust_audio::dynamics::MasterDynamics|
+                                dynamics: &waverust_audio::dynamics::DynamicsProcessor|
          -> Result<()> {
             for &frame in data.iter().take(target - written) {
                 let frame = dynamics.protect_resampled_frame(frame);
@@ -504,7 +505,7 @@ pub fn prepare_wav(
         for start in range.clone().step_by(BLOCK) {
             progress(start - range.start, frames)?;
             let count = (range.end - start).min(BLOCK);
-            mix.render_unclamped(start, &mut block[..count])?;
+            mix.render_with_state(start, &mut block[..count], &mut tracks)?;
             dynamics.process(&mut block[..count]);
             if let Some(converter) = &mut converter {
                 for &frame in &block[..count] {

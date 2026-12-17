@@ -1,9 +1,7 @@
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{
-        TransportIcon, capsule_divider, control_feedback, fader, field, readout, transport_button,
-    },
+    widgets::{TransportIcon, capsule_divider, control_feedback, field, readout, transport_button},
 };
 use eframe::egui::{
     self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
@@ -341,38 +339,7 @@ fn track_options(ui: &mut Ui, studio: &mut Studio) {
 
 fn master_dynamics(ui: &mut Ui, studio: &mut Studio) {
     let mut settings = studio.session.dynamics;
-    ui.checkbox(&mut settings.compressor, "Compressor");
-    let mut drag = false;
-    ui.add_enabled_ui(settings.compressor, |ui| {
-        let threshold = fader(
-            ui,
-            true,
-            egui::Slider::new(&mut settings.threshold_db, -60.0..=0.0)
-                .text("Threshold")
-                .suffix(" dBFS"),
-        );
-        let ratio = fader(
-            ui,
-            true,
-            egui::Slider::new(&mut settings.ratio, 1.0..=20.0)
-                .text("Ratio")
-                .suffix(":1"),
-        );
-        drag |= threshold.dragged()
-            || threshold.drag_stopped()
-            || ratio.dragged()
-            || ratio.drag_stopped();
-    });
-    ui.separator();
-    ui.checkbox(&mut settings.limiter, "Limiter");
-    let ceiling = fader(
-        ui,
-        settings.limiter,
-        egui::Slider::new(&mut settings.ceiling_db, -12.0..=0.0)
-            .text("Ceiling")
-            .suffix(" dBFS"),
-    );
-    drag |= ceiling.dragged() || ceiling.drag_stopped();
+    let drag = crate::effects::dynamics_controls(ui, &mut settings);
     studio.edit_dynamics(settings, drag);
 }
 

@@ -642,6 +642,27 @@ pub fn arrangement(
                         a || b
                     })
                     .inner;
+                let effects_rect = Rect::from_min_size(
+                    pos2(header.right() - 55.0, color_row_top), vec2(43.0, color_row_height),
+                );
+                let mut effects_ui = ui.new_child(
+                    UiBuilder::new().id_salt(("track_effects", track_id))
+                        .max_rect(effects_rect).layout(Layout::right_to_left(Align::Center)),
+                );
+                effects_ui.spacing_mut().interact_size.y = color_row_height;
+                effects_ui.spacing_mut().button_padding = vec2(8.0, 1.0);
+                let mut effects = track.effects;
+                effects_ui.add_enabled_ui(!pending, |ui| {
+                    let fx_color = if effects.active() { palette.accent } else { palette.text };
+                    let menu = ui.menu_button(RichText::new("FX").strong().color(fx_color), |ui| {
+                        crate::effects::track_menu(ui, &mut effects)
+                    });
+                    control_feedback(ui, &menu.response, palette.accent);
+                    menu.response.on_hover_text("Effects for this track");
+                    if effects != track.effects {
+                        studio.edit_track_effects(track_id, effects, menu.inner.unwrap_or(false));
+                    }
+                });
                 let mut pan_ui = ui.new_child(
                     UiBuilder::new().id_salt(("pan", track_id))
                         .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 88.0), vec2(HEADER - 24.0, 20.0)))

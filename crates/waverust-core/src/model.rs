@@ -357,6 +357,24 @@ impl Clip {
     }
 }
 
+/// Effects applied once to the combined audio of a track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackEffects {
+    pub eq_db: [f32; 3],
+    pub dynamics: Dynamics,
+}
+
+impl TrackEffects {
+    pub fn valid(self) -> bool {
+        self.eq_db.iter().all(|gain| (-18.0..=18.0).contains(gain)) && self.dynamics.valid()
+    }
+
+    pub fn active(self) -> bool {
+        self.eq_db != [0.0; 3] || self.dynamics.active()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Track {
     #[serde(default)]
@@ -369,6 +387,8 @@ pub struct Track {
     pub pan: f32,
     pub mute: bool,
     pub solo: bool,
+    #[serde(default)]
+    pub effects: TrackEffects,
     pub clips: Vec<Clip>,
 }
 
@@ -417,12 +437,13 @@ impl Track {
             pan: 0.0,
             mute: false,
             solo: false,
+            effects: TrackEffects::default(),
             clips: Vec::new(),
         }
     }
 }
 
-/// Master effects applied after all tracks are summed.
+/// Settings for a stereo-linked compressor and sample-peak limiter.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Dynamics {
@@ -446,6 +467,10 @@ impl Default for Dynamics {
 }
 
 impl Dynamics {
+    pub fn active(self) -> bool {
+        self.compressor || self.limiter
+    }
+
     pub fn valid(self) -> bool {
         (-60.0..=0.0).contains(&self.threshold_db)
             && (1.0..=20.0).contains(&self.ratio)
@@ -680,6 +705,7 @@ impl Session {
             && self.tracks.iter().all(|track| {
                 (0.0..=10.0).contains(&track.gain)
                     && (-1.0..=1.0).contains(&track.pan)
+                    && track.effects.valid()
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
                             && clip.effects.valid()
