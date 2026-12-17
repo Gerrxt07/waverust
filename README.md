@@ -101,6 +101,19 @@ Import and export show progress with a cancel button in the status bar.
 If the rendered WAV exceeds 0 dBFS, WaveRust waits for confirmation before
 replacing the destination. Cancelling leaves the destination file intact.
 
+## Disk audio cache
+
+WaveRust decodes and resamples imported audio in a background job into temporary
+disk files. The project keeps its original source paths and rebuilds the cache
+when reopened. Waveform peaks are built in the same job. The playback worker
+reads and renders source blocks ahead of time, while the audio callback consumes
+the existing ring buffer.
+
+Set **Settings → Audio cache** to limit the shared decoded-block cache in RAM.
+This budget covers cached source blocks. Waveform peaks, analysis windows and
+the playback ring use separate memory. The arrangement limit remains 30 minutes.
+A project can reference up to 60 minutes of source audio.
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

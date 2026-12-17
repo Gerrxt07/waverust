@@ -273,7 +273,11 @@ pub fn arrangement(
             let painter = ui.painter().clone();
 
             // Lane grounds first, then the beat grid, then rows, headers and clips.
-            for row in 0..count {
+            let clip_bounds = painter.clip_rect();
+            let first_visible = ((clip_bounds.top() - rows_top) / ROW).floor() as usize;
+            let end_visible = (((clip_bounds.bottom() - rows_top) / ROW).ceil() as usize).min(count);
+            let visible = first_visible..end_visible;
+            for row in visible.clone() {
                 let y = rows_top + row as f32 * ROW;
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
                 let track = &studio.session.tracks[row];
@@ -315,7 +319,7 @@ pub fn arrangement(
                 );
             }
 
-            for row in 0..count {
+            for row in visible {
                 let y = rows_top + row as f32 * ROW;
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
                 let header = Rect::from_min_size(pos2(full.left(), y), vec2(HEADER, ROW));

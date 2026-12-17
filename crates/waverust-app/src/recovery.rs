@@ -47,6 +47,11 @@ pub(crate) fn latest() -> Option<PathBuf> {
 }
 
 impl Studio {
+    pub fn autosave_delay(&self) -> Option<Duration> {
+        (self.preferences.autosave && self.dirty && self.pending.is_none())
+            .then(|| self.recovery.next.saturating_duration_since(Instant::now()))
+    }
+
     pub fn autosave(&mut self) {
         let now = Instant::now();
         if !self.preferences.autosave

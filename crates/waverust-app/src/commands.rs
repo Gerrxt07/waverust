@@ -28,7 +28,7 @@ impl Studio {
             let mut imported = Vec::new();
             let mut errors = Vec::new();
             let mut remaining = storage::MAX_PROJECT_AUDIO
-                .saturating_sub(cache.values().map(|file| file.frames.len()).sum());
+                .saturating_sub(cache.values().map(|file| file.len()).sum());
             let total = paths.len();
             for (index, path) in paths.into_iter().enumerate() {
                 progress.report(index, total)?;
@@ -41,7 +41,7 @@ impl Studio {
                     progress.report_fraction((index as f32 + file) / total as f32)
                 }) {
                     Ok((file, _metadata)) => {
-                        remaining -= file.frames.len();
+                        remaining -= file.len();
                         let file = Arc::new(file);
                         cache.insert(path.clone(), file.clone());
                         imported.push((path, file));
@@ -56,8 +56,8 @@ impl Studio {
             let guess = if estimate {
                 imported
                     .iter()
-                    .find(|(_, file)| matches!(target, ImportTarget::NewTracks { frame } if frame + file.frames.len() <= MAX_FRAMES))
-                    .and_then(|(_, file)| tempo::detect(&file.frames))
+                    .find(|(_, file)| matches!(target, ImportTarget::NewTracks { frame } if frame + file.len() <= MAX_FRAMES))
+                    .map(|(_, file)| detect_tempo(file, 0, file.len())).transpose()?.flatten()
             } else {
                 None
             };
@@ -403,12 +403,12 @@ impl Studio {
                     let audio = audio.clone();
                     let (offset, end, start) = (clip.offset, clip.offset + clip.length, clip.start);
                     self.job("Detecting beat…", move || {
-                        Ok(Job::Detected(
-                            tempo::detect(&audio.frames[offset..end]).map(|mut guess| {
+                        Ok(Job::Detected(detect_tempo(&audio, offset, end)?.map(
+                            |mut guess| {
                                 guess.first_beat += start;
                                 guess
-                            }),
-                        ))
+                            },
+                        )))
                     });
                 }
             }
@@ -457,4 +457,13 @@ impl Studio {
             }
         }
     }
+}
+
+fn detect_tempo(
+    audio: &waverust_core::Audio,
+    start: usize,
+    end: usize,
+) -> waverust_audio::Result<Option<waverust_dsp::Tempo>> {
+    let stop = end.min(start + waverust_core::SAMPLE_RATE as usize * 120);
+    Ok(tempo::detect(&audio.read_range(start..stop)?))
 }

@@ -36,10 +36,18 @@ impl Studio {
         let peak = if matches!(edit, EffectEdit::Normalize(_)) {
             targets
                 .iter()
-                .filter_map(|(_, clip, _, _)| self.source_frames(clip))
-                .flatten()
-                .flatten()
-                .map(|sample| sample.abs())
+                .filter_map(|(_, clip, _, _)| {
+                    let source = self.audio.get(&clip.path)?;
+                    let peaks = source.extrema(clip.offset, clip.offset + clip.length);
+                    Some(
+                        peaks
+                            .min
+                            .into_iter()
+                            .chain(peaks.max)
+                            .map(f32::abs)
+                            .fold(0.0, f32::max),
+                    )
+                })
                 .fold(0.0, f32::max)
         } else {
             0.0
@@ -142,19 +150,15 @@ impl Studio {
     pub fn capture_noise_profile(&self, id: ClipId) -> Option<Vec<f32>> {
         let (from, to) = self.range?;
         let clip = self.clip(id)?.slice(from, to)?;
-        let frames = self.source_frames(&clip)?;
-        if frames.len() < SPECTRAL_WINDOW {
+        let count = clip.length.min(waverust_core::SAMPLE_RATE as usize * 10);
+        if count < SPECTRAL_WINDOW {
             return None;
         }
-        // Limit analysis to the first ten seconds of the selected noise.
-        let frames = &frames[..frames.len().min(waverust_core::SAMPLE_RATE as usize * 10)];
-        Some(waverust_dsp::spectral::Spectral::default().profile(frames))
-    }
-
-    fn source_frames(&self, clip: &Clip) -> Option<&[waverust_core::Frame]> {
-        self.audio
+        let frames = self
+            .audio
             .get(&clip.path)?
-            .frames
-            .get(clip.offset..clip.offset + clip.length)
+            .read_range(clip.offset..clip.offset + count)
+            .ok()?;
+        Some(waverust_dsp::spectral::Spectral::default().profile(&frames))
     }
 }

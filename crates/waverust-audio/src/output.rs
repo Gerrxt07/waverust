@@ -140,7 +140,16 @@ impl AudioEngine for Output {
             .as_ref()
             .is_some_and(|transport| transport.state.failed.load(Ordering::Acquire))
         {
+            let cache_failed = self
+                .transport
+                .as_ref()
+                .is_some_and(|transport| transport.state.cache_failed.load(Ordering::Acquire));
             self.stop();
+            if cache_failed {
+                return Some(
+                    "Decoded audio cache could not be read. Reopen or reimport the audio.".into(),
+                );
+            }
             return Some("Audio device disconnected or its configuration changed. Start playback to reopen it.".into());
         }
         self.error.take()
@@ -155,6 +164,7 @@ impl AudioEngine for Output {
 struct StreamState {
     stop: AtomicBool,
     failed: AtomicBool,
+    cache_failed: AtomicBool,
     done: AtomicBool,
     ended: AtomicBool,
     consumed: AtomicUsize,
@@ -270,6 +280,10 @@ impl Drop for Transport {
 fn fill(producer: &mut Producer<Frame>, render: &mut Render, state: &StreamState) {
     for _ in 0..producer.slots() {
         let Some(frame) = render.next() else {
+            if render.cache_error {
+                state.cache_failed.store(true, Ordering::Release);
+                state.failed.store(true, Ordering::Release);
+            }
             state.done.store(true, Ordering::Release);
             break;
         };
@@ -391,6 +405,7 @@ struct Render {
     phase: u64,
     left: Option<Frame>,
     right: Option<Frame>,
+    cache_error: bool,
 }
 
 impl Render {
@@ -407,6 +422,7 @@ impl Render {
             phase: 0,
             left: None,
             right: None,
+            cache_error: false,
         }
     }
 
@@ -425,11 +441,20 @@ impl Render {
             }
             self.valid = BLOCK.min(self.mix.end - self.frame);
             let output = &mut self.block[..self.valid];
-            self.mix.render_unclamped(self.frame, output);
+            if self.mix.render_unclamped(self.frame, output).is_err() {
+                self.cache_error = true;
+                return None;
+            }
             if let Some(previous) = previous {
                 let ramp = self.valid.min(SAMPLE_RATE as usize / 200);
                 let mut old = [[0.0; 2]; BLOCK];
-                previous.render_unclamped(self.frame, &mut old[..ramp]);
+                if previous
+                    .render_unclamped(self.frame, &mut old[..ramp])
+                    .is_err()
+                {
+                    self.cache_error = true;
+                    return None;
+                }
                 for (i, (new, old)) in self.block.iter_mut().zip(old).take(ramp).enumerate() {
                     let weight = (i + 1) as f32 / ramp as f32;
                     *new = std::array::from_fn(|channel| {

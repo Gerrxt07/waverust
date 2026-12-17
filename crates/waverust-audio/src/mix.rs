@@ -71,24 +71,32 @@ impl Mix {
     }
 
     pub fn render(&self, start: usize, output: &mut [Frame]) {
-        self.render_unclamped(start, output);
+        if self.render_unclamped(start, output).is_err() {
+            output.fill([0.0; 2]);
+        }
         for frame in output {
             *frame = frame.map(|sample| sample.clamp(-1.0, 1.0));
         }
     }
 
-    pub fn render_unclamped(&self, start: usize, output: &mut [Frame]) {
+    pub fn render_unclamped(&self, start: usize, output: &mut [Frame]) -> std::io::Result<()> {
         output.fill([0.0; 2]);
         for voice in &self.voices {
-            self.render_voice(voice, start, output);
+            self.render_voice(voice, start, output)?;
         }
+        Ok(())
     }
 
-    fn render_voice(&self, voice: &Voice, start: usize, output: &mut [Frame]) {
+    fn render_voice(
+        &self,
+        voice: &Voice,
+        start: usize,
+        output: &mut [Frame],
+    ) -> std::io::Result<()> {
         let from = start.max(voice.clip.start);
         let to = (start + output.len()).min(voice.clip.end());
         if from >= to {
-            return;
+            return Ok(());
         }
         let clip_end = voice.clip.end();
         let mut filtered = [[0.0; 2]; crate::output::BLOCK];
@@ -102,37 +110,36 @@ impl Mix {
                 .spectral
                 .as_ref()
                 .filter(|_| effects.noise_strength > 0.0 && !effects.noise_profile.is_empty());
+            let source = voice.clip.offset
+                + if effects.reversed {
+                    clip_end - chunk_start - destinations.len()
+                } else {
+                    chunk_start - voice.clip.start
+                };
+            let samples = &mut filtered[..destinations.len()];
             if let Some(spectral) = filter {
-                let source = voice.clip.offset
-                    + if effects.reversed {
-                        clip_end - chunk_start - destinations.len()
-                    } else {
-                        chunk_start - voice.clip.start
-                    };
+                const WINDOW: usize = waverust_core::model::SPECTRAL_WINDOW;
+                const HOP: usize = WINDOW / 2;
+                let context_start = (source / HOP).saturating_sub(1) * HOP;
+                let context_end = (source + destinations.len() + WINDOW).min(voice.audio.len());
+                let mut context = [[0.0; 2]; WINDOW * 3];
+                let context = &mut context[..context_end - context_start];
+                voice.audio.read_into(context_start, context)?;
                 spectral.reduce(
-                    &voice.audio.frames,
-                    source,
-                    &mut filtered[..destinations.len()],
+                    context,
+                    source - context_start,
+                    samples,
                     &effects.noise_profile,
                     effects.noise_strength,
                 );
-                if effects.reversed {
-                    filtered[..destinations.len()].reverse();
-                }
+            } else {
+                voice.audio.read_into(source, samples)?;
             }
-            for (offset, dst) in destinations.iter_mut().enumerate() {
+            if effects.reversed {
+                samples.reverse();
+            }
+            for (offset, (dst, src)) in destinations.iter_mut().zip(samples.iter()).enumerate() {
                 let frame = chunk_start + offset;
-                let source = voice.clip.offset
-                    + if voice.clip.effects.reversed {
-                        clip_end - frame - 1
-                    } else {
-                        frame - voice.clip.start
-                    };
-                let src = if filter.is_some() {
-                    filtered[offset]
-                } else {
-                    voice.audio.frames[source]
-                };
                 let mut envelope = 1.0_f32;
                 if voice.fade_in > 0 && frame < voice.clip.start + voice.fade_in {
                     envelope *= (frame - voice.clip.start + 1) as f32 / voice.fade_in as f32;
@@ -147,6 +154,7 @@ impl Mix {
                 dst[1] += src[1] * voice.gain[1] * envelope;
             }
         }
+        Ok(())
     }
 }
 

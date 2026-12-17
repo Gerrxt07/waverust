@@ -96,7 +96,7 @@ impl Studio {
                 let mut imported = 0usize;
                 let mut estimate = guess;
                 for (path, file) in files {
-                    let length = file.frames.len();
+                    let length = file.len();
                     if frame + length > MAX_FRAMES {
                         errors.push(format!(
                             "{}: Clip would exceed the 30-minute timeline",

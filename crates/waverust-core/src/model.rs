@@ -39,7 +39,7 @@ impl Peaks {
         }
     }
 
-    fn scan(frames: &[Frame]) -> Self {
+    pub fn scan(frames: &[Frame]) -> Self {
         let mut peaks = Self::empty();
         for &frame in frames {
             peaks.merge(Self {
@@ -51,14 +51,41 @@ impl Peaks {
     }
 }
 
+enum AudioFrames {
+    Memory(Vec<Frame>),
+    Disk(crate::audio_cache::DiskFrames),
+}
+
 pub struct Audio {
-    pub frames: Vec<Frame>,
+    frames: AudioFrames,
     levels: Vec<Vec<Peaks>>,
 }
 
 impl Audio {
     pub fn new(frames: Vec<Frame>) -> Self {
-        let mut level: Vec<_> = frames.chunks(PEAK_BLOCK).map(Peaks::scan).collect();
+        let level = frames.chunks(PEAK_BLOCK).map(Peaks::scan).collect();
+        Self::with_levels(AudioFrames::Memory(frames), level)
+    }
+
+    /// Build a source backed by temporary little-endian interleaved f32 data.
+    pub fn from_disk(
+        file: std::fs::File,
+        count: usize,
+        level: Vec<Peaks>,
+    ) -> std::io::Result<Self> {
+        if count > MAX_FRAMES
+            || file.metadata()?.len() != count as u64 * 8
+            || level.len() != count.div_ceil(PEAK_BLOCK)
+        {
+            return Err(std::io::Error::other("Invalid decoded audio cache"));
+        }
+        Ok(Self::with_levels(
+            AudioFrames::Disk(crate::audio_cache::DiskFrames::new(file, count)),
+            level,
+        ))
+    }
+
+    fn with_levels(frames: AudioFrames, mut level: Vec<Peaks>) -> Self {
         let mut levels = Vec::new();
         while level.len() > 1 {
             let next = level
@@ -78,9 +105,51 @@ impl Audio {
         Self { frames, levels }
     }
 
+    pub fn len(&self) -> usize {
+        match &self.frames {
+            AudioFrames::Memory(frames) => frames.len(),
+            AudioFrames::Disk(frames) => frames.len,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn read_into(&self, start: usize, output: &mut [Frame]) -> std::io::Result<()> {
+        if start > self.len() || output.len() > self.len() - start {
+            return Err(std::io::Error::other(
+                "Audio cache read exceeds source bounds",
+            ));
+        }
+        match &self.frames {
+            AudioFrames::Memory(frames) => {
+                output.copy_from_slice(&frames[start..start + output.len()]);
+                Ok(())
+            }
+            AudioFrames::Disk(frames) => frames.read(start, output),
+        }
+    }
+
+    pub fn read_range(&self, range: std::ops::Range<usize>) -> std::io::Result<Vec<Frame>> {
+        if range.end > self.len() || range.start > range.end {
+            return Err(std::io::Error::other("Invalid audio cache range"));
+        }
+        let mut frames = vec![[0.0; 2]; range.len()];
+        self.read_into(range.start, &mut frames)?;
+        Ok(frames)
+    }
+
+    fn scan_range(&self, start: usize, end: usize) -> Peaks {
+        let mut frames = [[0.0; 2]; PEAK_BLOCK * 2];
+        let frames = &mut frames[..end - start];
+        let _ = self.read_into(start, frames);
+        Peaks::scan(frames)
+    }
+
     /// Exact stereo extrema, assembled from the largest aligned cached blocks.
     pub fn extrema(&self, start: usize, end: usize) -> Peaks {
-        let end = end.min(self.frames.len());
+        let end = end.min(self.len());
         if start >= end {
             return Peaks {
                 min: [0.0; 2],
@@ -90,9 +159,9 @@ impl Audio {
         let left = start.div_ceil(PEAK_BLOCK);
         let right = end / PEAK_BLOCK;
         if left >= right {
-            return Peaks::scan(&self.frames[start..end]);
+            return self.scan_range(start, end);
         }
-        let mut peaks = Peaks::scan(&self.frames[start..left * PEAK_BLOCK]);
+        let mut peaks = self.scan_range(start, left * PEAK_BLOCK);
         let mut block = left;
         while block < right {
             let alignment = block.trailing_zeros();
@@ -101,7 +170,7 @@ impl Audio {
             peaks.merge(self.levels[level][block >> level]);
             block += 1 << level;
         }
-        peaks.merge(Peaks::scan(&self.frames[right * PEAK_BLOCK..end]));
+        peaks.merge(self.scan_range(right * PEAK_BLOCK, end));
         peaks
     }
 }
@@ -556,7 +625,7 @@ impl Session {
                     (clip.effects.silent && clip.path == std::path::Path::new(GENERATED_SILENCE))
                         || audio
                             .get(&clip.path)
-                            .is_some_and(|source| clip.offset + clip.length <= source.frames.len())
+                            .is_some_and(|source| clip.offset + clip.length <= source.len())
                 })
     }
 }
@@ -572,7 +641,7 @@ mod tests {
             .collect();
         let audio = Audio::new(frames);
         for (start, end) in [(0, 4099), (3, 4098), (256, 4096), (901, 3101), (1024, 1025)] {
-            let expected = Peaks::scan(&audio.frames[start..end]);
+            let expected = Peaks::scan(&audio.read_range(start..end).unwrap());
             let found = audio.extrema(start, end);
             assert_eq!(found.min, expected.min);
             assert_eq!(found.max, expected.max);

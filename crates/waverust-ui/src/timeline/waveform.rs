@@ -137,6 +137,25 @@ pub fn paint_clip(
         let wave_painter = painter.with_clip_rect(body_rect);
         if axis.scale >= 1.0 {
             let samples = axis.visible_samples(body_rect, start, clip.length);
+            let from = samples.start.saturating_sub(start);
+            let to = samples.end.saturating_sub(start);
+            let (from, to) = if clip.effects.reversed {
+                (
+                    clip.length.saturating_sub(to),
+                    clip.length.saturating_sub(from),
+                )
+            } else {
+                (from, to)
+            };
+            let mut values = if clip.effects.silent {
+                vec![[0.0; 2]; samples.len()]
+            } else {
+                file.read_range(clip.offset + from..clip.offset + to)
+                    .unwrap_or_else(|_| vec![[0.0; 2]; samples.len()])
+            };
+            if clip.effects.reversed {
+                values.reverse();
+            }
             for (channel, height_fraction) in [0.25, 0.75].into_iter().enumerate() {
                 let y = body_rect.top() + height_fraction * body_rect.height();
                 let amplitude = (body_rect.height() / 4.0 - 2.0).max(1.0);
@@ -146,18 +165,9 @@ pub fn paint_clip(
                 );
                 let points: Vec<_> = samples
                     .clone()
-                    .map(|frame| {
-                        let index = if clip.effects.reversed {
-                            start + clip.length - frame - 1
-                        } else {
-                            frame - start
-                        };
-                        let value = if clip.effects.silent {
-                            0.0
-                        } else {
-                            file.frames[clip.offset + index][channel]
-                        };
-                        pos2(axis.x(frame as f64), y - value * amplitude)
+                    .zip(&values)
+                    .map(|(frame, sample)| {
+                        pos2(axis.x(frame as f64), y - sample[channel] * amplitude)
                     })
                     .collect();
                 if axis.scale >= 3.0 || points.len() == 1 {

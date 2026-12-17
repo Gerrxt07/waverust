@@ -3,7 +3,7 @@ use rubato::{
     Resampler, SincFixedIn, SincInterpolationParameters, SincInterpolationType, WindowFunction,
 };
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use symphonia::core::{
     audio::SampleBuffer,
@@ -105,9 +105,10 @@ pub fn decode_controlled(
     let limit_error = if limit == MAX_FRAMES {
         "Audio exceeds 30 minutes"
     } else {
-        "Project audio exceeds 60 minutes in memory"
+        "Project audio exceeds 60 minutes"
     };
     let mut frames = Vec::new();
+    let mut sink = DecodedAudio::new()?;
     let mut rate = None;
     let mut input_count = 0_u64;
     let mut converter = None;
@@ -160,25 +161,83 @@ pub fn decode_controlled(
             if let Some(converter) = &mut converter {
                 converter.push(frame, &mut frames)?;
             } else {
-                frames.push(frame);
+                sink.push(frame)?;
             }
+        }
+        if converter.is_some() {
+            let target = (input_count * u64::from(SAMPLE_RATE) / u64::from(spec.rate)) as usize;
+            let emitted = sink.extend(&frames, target)?;
+            frames.drain(..emitted);
         }
     }
     if let (Some(rate), Some(mut converter)) = (rate, converter) {
         let length = (input_count * u64::from(SAMPLE_RATE) / u64::from(rate)) as usize;
-        while frames.len() < length {
+        sink.extend(&frames, length)?;
+        frames.clear();
+        while sink.count < length {
             converter.flush(&mut frames)?;
+            sink.extend(&frames, length)?;
+            frames.clear();
         }
-        frames.truncate(length);
     }
-    if frames.is_empty() {
+    checkpoint(input_count, source_length)?;
+    if sink.count == 0 {
         return Err("File contains no decodable audio".into());
     }
-    for frame in &mut frames {
-        *frame = frame.map(clean_sample);
-    }
     metadata.read_tags(format.metadata());
-    Ok((Audio::new(frames), metadata))
+    Ok((sink.finish()?, metadata))
+}
+
+struct DecodedAudio {
+    writer: BufWriter<File>,
+    count: usize,
+    block: Vec<Frame>,
+    peaks: Vec<waverust_core::model::Peaks>,
+}
+
+impl DecodedAudio {
+    fn new() -> Result<Self> {
+        Ok(Self {
+            writer: BufWriter::with_capacity(64 * 1024, tempfile::tempfile()?),
+            count: 0,
+            block: Vec::with_capacity(waverust_core::PEAK_BLOCK),
+            peaks: Vec::new(),
+        })
+    }
+
+    fn extend(&mut self, frames: &[Frame], limit: usize) -> Result<usize> {
+        let count = frames.len().min(limit.saturating_sub(self.count));
+        for &frame in &frames[..count] {
+            self.push(frame.map(clean_sample))?;
+        }
+        Ok(count)
+    }
+
+    fn push(&mut self, frame: Frame) -> Result<()> {
+        for sample in frame {
+            self.writer.write_all(&sample.to_le_bytes())?;
+        }
+        self.count += 1;
+        self.block.push(frame);
+        if self.block.len() == waverust_core::PEAK_BLOCK {
+            self.peaks
+                .push(waverust_core::model::Peaks::scan(&self.block));
+            self.block.clear();
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Audio> {
+        if !self.block.is_empty() {
+            self.peaks
+                .push(waverust_core::model::Peaks::scan(&self.block));
+        }
+        let file = self
+            .writer
+            .into_inner()
+            .map_err(|error| error.into_error())?;
+        Ok(Audio::from_disk(file, self.count, self.peaks)?)
+    }
 }
 
 fn clean_sample(sample: f32) -> f32 {
@@ -379,7 +438,7 @@ pub fn prepare_wav(
         for start in range.clone().step_by(BLOCK) {
             progress(start - range.start, frames)?;
             let count = (range.end - start).min(BLOCK);
-            mix.render_unclamped(start, &mut block[..count]);
+            mix.render_unclamped(start, &mut block[..count])?;
             if let Some(converter) = &mut converter {
                 for &frame in &block[..count] {
                     converter.push(frame, &mut converted)?;
@@ -407,6 +466,43 @@ pub fn prepare_wav(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_source_reads_across_blocks_and_survives_original_file_removal() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("stereo.wav");
+        let length = 9_013;
+        let pcm = |index: usize| (index as i16 % 1351) - 675;
+        let mut writer = hound::WavWriter::create(
+            &path,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: SAMPLE_RATE,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )?;
+        for index in 0..length {
+            writer.write_sample(pcm(index))?;
+            writer.write_sample(-pcm(index))?;
+        }
+        writer.finalize()?;
+        let source = decode(&path, length)?;
+        std::fs::remove_file(path)?;
+        assert_eq!(source.len(), length);
+        for span in [4088..4121, 8190..8200, 9000..9013, 0..4] {
+            let actual = source.read_range(span.clone())?;
+            let expected: Vec<_> = span
+                .map(|index| {
+                    let left = f32::from(pcm(index)) / 32768.0;
+                    [left, -left]
+                })
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        assert!(source.read_range(length..length + 1).is_err());
+        Ok(())
+    }
 
     #[test]
     fn wav_options_confirm_clipping_and_preserve_destination_on_cancel() -> Result<()> {
@@ -507,14 +603,15 @@ mod tests {
             let length = frames * SAMPLE_RATE as usize / rate as usize;
             for quality in [ResamplingQuality::Fast, ResamplingQuality::High] {
                 let (audio, metadata) = decode_with_metadata(&path, length, quality)?;
-                assert_eq!(audio.frames.len(), length);
+                assert_eq!(audio.len(), length);
                 assert_eq!(metadata.source_channels, 1);
                 assert_eq!(metadata.source_rate, rate);
-                assert!(audio.frames.iter().all(|frame| frame[0] == frame[1]));
+                let samples = audio.read_range(0..length)?;
+                assert!(samples.iter().all(|frame| frame[0] == frame[1]));
                 assert!(
-                    (audio.frames[length / 2][0] - 0.25).abs() < 0.02,
+                    (samples[length / 2][0] - 0.25).abs() < 0.02,
                     "{rate}: {:?}",
-                    audio.frames[length / 2]
+                    samples[length / 2]
                 );
             }
             assert!(decode(&path, length - 1).is_err());

@@ -298,6 +298,7 @@ pub struct Preferences {
     pub loop_playback: bool,
     pub master_db: f32,
     pub autosave: bool,
+    pub audio_cache_mib: usize,
     pub project_backups: bool,
     #[serde(default)]
     fine_move_shortcuts: bool,
@@ -328,6 +329,7 @@ impl Default for Preferences {
             loop_playback: false,
             master_db: 0.0,
             autosave: true,
+            audio_cache_mib: 32,
             project_backups: false,
             fine_move_shortcuts: true,
         }
@@ -350,6 +352,7 @@ impl Preferences {
     }
 
     pub fn migrate(&mut self) {
+        self.audio_cache_mib = self.audio_cache_mib.clamp(1, 256);
         if !(-60.0..=0.0).contains(&self.master_db) {
             self.master_db = 0.0;
         }

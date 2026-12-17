@@ -234,7 +234,7 @@ pub fn open_project(
             codec::decode(path, remaining)
                 .map_err(|error| format!("{}: {error}", path.display()))?
         };
-        remaining = remaining.saturating_sub(file.frames.len());
+        remaining = remaining.saturating_sub(file.len());
         files.insert(path.clone(), Arc::new(file));
     }
     if !session.validate(&files) {
@@ -326,14 +326,11 @@ mod tests {
         assert!(reopened.tracks[0].clips[0].id.is_valid());
         codec::export(&mix_path, &Mix::new(&reopened, &library))?;
         let exported = codec::decode(&mix_path, MAX_FRAMES)?;
-        assert_eq!(exported.frames.len(), 1500);
-        assert!(
-            exported.frames[..500]
-                .iter()
-                .all(|frame| *frame == [0.0; 2])
-        );
-        assert!((exported.frames[500][0] - 0.125).abs() < 0.001);
-        assert!((exported.frames[1499][1] + 0.25).abs() < 0.001);
+        assert_eq!(exported.len(), 1500);
+        let samples = exported.read_range(0..1500)?;
+        assert!(samples[..500].iter().all(|frame| *frame == [0.0; 2]));
+        assert!((samples[500][0] - 0.125).abs() < 0.001);
+        assert!((samples[1499][1] + 0.25).abs() < 0.001);
         Ok(())
     }
 

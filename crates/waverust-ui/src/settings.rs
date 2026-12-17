@@ -22,6 +22,18 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     palette.card_frame().show(ui, |ui| {
+                        ui.label(RichText::new("Audio cache").strong().size(13.0));
+                        ui.horizontal(|ui| {
+                            ui.label("Decoded blocks in RAM");
+                            if ui.add(egui::DragValue::new(&mut studio.preferences.audio_cache_mib)
+                                .range(1..=256).suffix(" MiB")).changed()
+                            {
+                                waverust_core::set_audio_cache_mib(studio.preferences.audio_cache_mib);
+                                changed = true;
+                            }
+                        });
+                    });
+                    palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Project files").strong().size(13.0));
                         changed |= checkbox(ui, &palette, &mut studio.preferences.autosave, "Create recovery snapshots").changed();
                         changed |= checkbox(ui, &palette, &mut studio.preferences.project_backups, "Keep previous saved version (.wave.bak)").changed();

@@ -81,7 +81,7 @@ impl Pattern {
                         lane.sample.clone(),
                         at,
                         0,
-                        sound.frames.len().min(MAX_FRAMES - at),
+                        sound.len().min(MAX_FRAMES - at),
                     ));
                 }
                 (!track.clips.is_empty()).then_some(track)

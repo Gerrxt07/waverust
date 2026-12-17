@@ -83,6 +83,7 @@ impl Studio {
             .and_then(|path| storage::read(&path).ok())
             .unwrap_or_default();
         preferences.migrate();
+        waverust_core::set_audio_cache_mib(preferences.audio_cache_mib);
         let opener: AudioOpener = Box::new(|| Ok(Box::new(Output::open()?)));
         Self::with_ports(preferences, opener, notifier)
     }

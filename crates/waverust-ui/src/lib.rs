@@ -58,9 +58,7 @@ impl eframe::App for WaveRustApp {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.studio.poll();
         self.studio.autosave();
-        if self.studio.dirty && self.studio.preferences.autosave {
-            ctx.request_repaint_after(std::time::Duration::from_secs(2));
-        }
+
         if self.studio.playing || self.studio.pending.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(32));
         }
@@ -124,6 +122,9 @@ impl eframe::App for WaveRustApp {
             if let Some(confirm) = decision {
                 self.studio.finish_wav_export(confirm);
             }
+        }
+        if let Some(delay) = self.studio.autosave_delay() {
+            ctx.request_repaint_after(delay);
         }
         toolbar::status_bar(&self.studio, ctx, &palette);
 

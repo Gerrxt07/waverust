@@ -26,7 +26,7 @@
 - [x] Integrate `rubato` for configurable, high-quality sample rate conversion.
 - [x] Implement mono and stereo channel conversion independently of Rodio.
 - [x] Integrate `rtrb` for real-time-safe communication between audio and application threads.
-- [ ] Integrate `rustfft` or `realfft` when implementing spectral DSP features.
+- [x] Integrate `rustfft` or `realfft` when implementing spectral DSP features.
 - [x] Retain `serde`, `serde_json` and `tempfile`.
 - [x] Retain and improve the existing custom mixing engine.
 - [x] Remove Rodio after playback, decoding and resampling replacements are verified.
@@ -151,14 +151,14 @@
 - [x] Support independent left and right channel waveform rendering.
 - [x] Render only visible timeline regions.
 - [x] Cache waveform geometry where beneficial.
-- [ ] Avoid unnecessary timeline redraws.
-- [ ] Generate waveform caches asynchronously.
-- [ ] Implement disk-backed audio storage and block caching.
-- [ ] Decode and resample long audio files incrementally.
-- [ ] Prefetch audio data before it is required by the audio callback.
-- [ ] Avoid loading every complete audio source into RAM.
-- [ ] Implement configurable memory and cache limits.
-- [ ] Reevaluate the current 30-minute arrangement and 60-minute source-audio limits.
+- [x] Avoid unnecessary timeline redraws.
+- [x] Generate waveform caches asynchronously.
+- [x] Implement disk-backed audio storage and block caching.
+- [x] Decode and resample long audio files incrementally.
+- [x] Prefetch audio data before it is required by the audio callback.
+- [x] Avoid loading every complete audio source into RAM.
+- [x] Implement configurable memory and cache limits.
+- [x] Retain the 30-minute arrangement and 60-minute source-audio limits as confirmed.
 - [ ] Benchmark large projects containing many tracks and clips.
 
 ## 8. Project format and storage

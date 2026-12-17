@@ -1,4 +1,6 @@
 [OUTCOMES]
+- 2026-12-17T16:14:40+01:00 [USER] Retain the 30-minute arrangement and 60-minute source-audio limits.
+- 2026-12-17T16:14:40+01:00 [CODE] Stream imported audio to temporary disk blocks with a configurable RAM cache. RustFFT was already active. Point 7 benchmarks skipped by request. 48 tests passed; macOS startup and Windows build verified.
 - 2026-12-17T12:05:40+01:00 [CODE] Added recovery snapshots, optional project backups, project master settings and configurable, cancellable WAV export with clipping confirmation. 47 tests passed; macOS startup and Windows build verified.
 - 2026-12-17T11:58:43+01:00 [CODE] WaveRust 0.3.2 adds cached stereo waveform meshes and project schema 2 with relative paths, portable copies and relinking. 45 tests passed, including a moved portable project. Windows cross-built, macOS startup verified.
 - 2026-12-17T11:42:00+01:00 [CODE] Added monitoring master, track pan and levels, ramped mix changes, non-destructive clip effects and RustFFT noise reduction. The original BPM estimator remains active.
