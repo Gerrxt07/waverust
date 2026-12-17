@@ -8,6 +8,8 @@ struct Editor {
     target_dbfs: f32,
     delta_db: f32,
     profile: Vec<f32>,
+    stretch_percent: f64,
+    semitones: f64,
 }
 
 impl Default for Editor {
@@ -16,6 +18,8 @@ impl Default for Editor {
             target_dbfs: -1.0,
             delta_db: 0.0,
             profile: Vec::new(),
+            stretch_percent: 100.0,
+            semitones: 0.0,
         }
     }
 }
@@ -27,8 +31,10 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         return;
     }
     let mut effects = clip.effects.clone();
+    let source_length = clip.length;
+    let editor_id = ui.id().with(id);
     let mut editor = ui
-        .data_mut(|data| data.remove_temp::<Editor>(ui.id()))
+        .data_mut(|data| data.remove_temp::<Editor>(editor_id))
         .unwrap_or_default();
     {
         ui.label("Changes are audible during playback");
@@ -94,16 +100,78 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                 }
             });
         }
+        ui.collapsing("3-band EQ", |ui| {
+            for (index, (db, label)) in effects
+                .eq_db
+                .iter_mut()
+                .zip(["Low", "Mid", "High"])
+                .enumerate()
+            {
+                let band = ui.add(
+                    egui::Slider::new(db, -18.0..=18.0)
+                        .suffix(" dB")
+                        .text(label),
+                );
+                if band.changed() {
+                    changed = true;
+                    gesture = (band.dragged() || band.drag_stopped())
+                        .then_some(Gesture::ClipEq(id, index));
+                }
+            }
+        });
         if changed {
             studio.edit_clip_effects_grouped(id, EffectEdit::Parameters(effects), None, gesture);
         }
         if ui
-            .button("Crossfade with previous clip")
-            .on_hover_text("Move the clips to adjust the overlap, or drag their fade handles.")
+            .button("Crossfade")
+            .on_hover_text("Shift-select two overlapping clips to crossfade across tracks. With one clip selected, use the previous overlap on its track.")
             .clicked()
         {
             studio.crossfade_clip(id);
         }
+        ui.separator();
+        ui.collapsing("Stretch and pitch", |ui| {
+            ui.add(
+                egui::DragValue::new(&mut editor.stretch_percent)
+                    .range(25.0..=400.0)
+                    .fixed_decimals(4)
+                    .speed(0.01)
+                    .suffix(" % length"),
+            );
+            ui.add(
+                egui::DragValue::new(&mut editor.semitones)
+                    .range(-12.0..=12.0)
+                    .speed(0.1)
+                    .suffix(" semitones"),
+            );
+            let length = (source_length as f64 * editor.stretch_percent / 100.0)
+                .round()
+                .max(1.0) as usize;
+            ui.label(format!(
+                "{:.3} s",
+                length as f64 / f64::from(waverust_core::SAMPLE_RATE)
+            ));
+            if ui.button("Render to new WAV…").clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .set_title("Save rendered clip")
+                    .set_file_name("Rendered clip.wav")
+                    .add_filter("WAV audio", &["wav"])
+                    .save_file()
+            {
+                let path = if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"))
+                {
+                    path
+                } else {
+                    path.with_extension("wav")
+                };
+                studio.render_clip(id, length, editor.semitones, path);
+                editor.stretch_percent = 100.0;
+                editor.semitones = 0.0;
+                ui.close();
+            }
+        });
         ui.separator();
         let range = studio.range;
         ui.label(if range.is_some() {
@@ -123,5 +191,5 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
             studio.edit_clip_effects(id, EffectEdit::Silence, range);
         }
     }
-    ui.data_mut(|data| data.insert_temp(ui.id(), editor));
+    ui.data_mut(|data| data.insert_temp(editor_id, editor));
 }

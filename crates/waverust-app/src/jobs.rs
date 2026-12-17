@@ -5,7 +5,7 @@ use std::sync::{
     mpsc,
 };
 use waverust_audio::Result;
-use waverust_core::{Audio, Library, Session};
+use waverust_core::{Audio, Clip, Library, Session};
 use waverust_dsp::Tempo;
 
 use crate::ports::RepaintNotifier;
@@ -29,6 +29,12 @@ pub enum Job {
     Spectrogram(crate::spectrogram::Spectrogram),
     ExportReady(PathBuf, waverust_storage::codec::PreparedWav),
     PortableSaved(PathBuf),
+    ClipRendered {
+        original: Clip,
+        path: PathBuf,
+        wav: waverust_storage::codec::PreparedWav,
+        audio: Arc<Audio>,
+    },
 }
 
 #[derive(Default)]

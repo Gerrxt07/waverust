@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub const MAX_FRAMES: usize = SAMPLE_RATE as usize * 60 * 30;
+pub const MAX_MINUTES: usize = 120;
+pub const MAX_FRAMES: usize = SAMPLE_RATE as usize * 60 * MAX_MINUTES;
 pub const PEAK_BLOCK: usize = 256;
 pub const COLORS: [[u8; 3]; 5] = [
     [92, 130, 195],
@@ -187,6 +188,7 @@ pub struct ClipEffects {
     pub reversed: bool,
     pub silent: bool,
     pub logarithmic_fades: bool,
+    pub eq_db: [f32; 3],
     pub noise_strength: f32,
     pub noise_profile: Vec<f32>,
 }
@@ -194,6 +196,7 @@ pub struct ClipEffects {
 impl ClipEffects {
     pub fn valid(&self) -> bool {
         (-60.0..=60.0).contains(&self.gain_db)
+            && self.eq_db.iter().all(|gain| (-18.0..=18.0).contains(gain))
             && (0.0..=1.0).contains(&self.noise_strength)
             && (self.noise_profile.is_empty()
                 || self.noise_profile.len() == SPECTRAL_WINDOW / 2 + 1)
@@ -204,7 +207,7 @@ impl ClipEffects {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     #[serde(default)]
     pub id: ClipId,

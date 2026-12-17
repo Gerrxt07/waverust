@@ -68,6 +68,7 @@
 - [x] Persist snapping, overlap, drag-and-drop, cancellation, track-reorder and animation preferences.
 - [x] Add optional automatic crossfades for overlapping clips.
 - [x] Add adjustable fade handles directly to clips.
+- [x] Crossfade a selected clip pair across tracks.
 
 ## 4. Audio recording
 
@@ -158,7 +159,7 @@
 - [x] Prefetch audio data before it is required by the audio callback.
 - [x] Avoid loading every complete audio source into RAM.
 - [x] Implement configurable memory and cache limits.
-- [x] Retain the 30-minute arrangement and 60-minute source-audio limits as confirmed.
+- [x] Support 120 minutes per arrangement and source file, and eight hours of source audio per project.
 - [ ] Benchmark large projects containing many tracks and clips.
 
 ## 8. Project format and storage
@@ -228,9 +229,10 @@
 
 See [evaluation notes](docs/optional-dsp-evaluation.md).
 
-- [x] Evaluate time stretching without changing pitch.
-- [x] Evaluate pitch shifting without changing duration.
+- [x] Render time stretching without changing pitch.
+- [x] Render pitch shifting without changing duration.
 - [x] Add a spectrogram view.
-- [x] Evaluate equalizer and compressor effects.
+- [x] Add a three-band clip equalizer.
+- [x] Evaluate compressor effects.
 - [x] Evaluate loudness normalization based on LUFS.
 - [x] Evaluate GPU-accelerated waveform rendering if required.

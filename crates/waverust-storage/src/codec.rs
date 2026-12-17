@@ -17,7 +17,7 @@ use waverust_audio::{Mix, Result, output::BLOCK};
 use waverust_core::{Audio, Frame, MAX_FRAMES, SAMPLE_RATE};
 
 pub const EXTENSIONS: &[&str] = &["wav", "mp3", "flac", "ogg", "m4a", "mp4"];
-pub const MAX_PROJECT_AUDIO: usize = MAX_FRAMES * 2;
+pub const MAX_PROJECT_AUDIO: usize = MAX_FRAMES * 4;
 
 #[derive(Clone, Copy, Default)]
 pub enum ResamplingQuality {
@@ -103,9 +103,15 @@ pub fn decode_controlled(
     let mut decoder = codecs.make(&track.codec_params, &Default::default())?;
     let limit = MAX_FRAMES.min(remaining);
     let limit_error = if limit == MAX_FRAMES {
-        "Audio exceeds 30 minutes"
+        format!(
+            "Audio exceeds {} minutes",
+            waverust_core::model::MAX_MINUTES
+        )
     } else {
-        "Project audio exceeds 60 minutes"
+        format!(
+            "Project audio exceeds {} minutes",
+            waverust_core::model::MAX_MINUTES * 4
+        )
     };
     let mut frames = Vec::new();
     let mut sink = DecodedAudio::new()?;
@@ -146,7 +152,7 @@ pub fn decode_controlled(
         }
         input_count += decoded.frames() as u64;
         if input_count * u64::from(SAMPLE_RATE) / u64::from(spec.rate) > limit as u64 {
-            return Err(limit_error.into());
+            return Err(limit_error.as_str().into());
         }
         if samples
             .as_ref()
@@ -343,10 +349,61 @@ pub struct PreparedWav {
 }
 
 impl PreparedWav {
+    pub fn persist_new(self, path: &Path) -> Result<()> {
+        self.file.persist_noclobber(path)?;
+        Ok(())
+    }
+
     pub fn persist(self, path: &Path) -> Result<()> {
         self.file.persist(path)?;
         Ok(())
     }
+}
+
+/// Prepare a new editable source and its disk-backed waveform in the same pass.
+pub fn prepare_source(
+    path: &Path,
+    length: usize,
+    render: impl FnOnce(&mut dyn FnMut(&[Frame]) -> Result<()>) -> Result<()>,
+) -> Result<(PreparedWav, Audio)> {
+    if length == 0 || length > MAX_FRAMES {
+        return Err("Invalid rendered source length".into());
+    }
+    let mut wav = temporary(path)?;
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: SAMPLE_RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut sink = DecodedAudio::new()?;
+    {
+        let mut writer = hound::WavWriter::new(BufWriter::new(wav.as_file_mut()), spec)?;
+        render(&mut |frames| {
+            if frames.len() > length - sink.count {
+                return Err("Rendered source exceeds its requested length".into());
+            }
+            for frame in frames {
+                let frame = frame.map(clean_sample);
+                sink.push(frame)?;
+                for sample in frame {
+                    writer.write_sample(sample)?;
+                }
+            }
+            Ok(())
+        })?;
+        writer.finalize()?;
+    }
+    if sink.count != length {
+        return Err("Rendered source is incomplete".into());
+    }
+    Ok((
+        PreparedWav {
+            file: wav,
+            peak: 0.0,
+        },
+        sink.finish()?,
+    ))
 }
 
 pub fn export_wav(
@@ -385,6 +442,11 @@ pub fn prepare_wav(
         WavEncoding::Float32 => (32, hound::SampleFormat::Float),
     };
     let channels = if options.mono { 1 } else { 2 };
+    // Standard RIFF WAV uses 32-bit chunk lengths. Leave room for the header.
+    let bytes = target as u64 * u64::from(channels) * u64::from(bits / 8);
+    if bytes > u64::from(u32::MAX) - 128 {
+        return Err("WAV exceeds the 4 GiB format limit. Choose a lower sample rate or bit depth, or export in parts.".into());
+    }
     let spec = hound::WavSpec {
         channels,
         sample_rate: options.sample_rate,
@@ -466,6 +528,31 @@ pub fn prepare_wav(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_oversized_riff_before_starting_export() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Too large.wav");
+        let mix = Mix::new(&waverust_core::Session::default(), &Default::default());
+        let result = prepare_wav(
+            &path,
+            &mix,
+            0..MAX_FRAMES,
+            WavOptions {
+                sample_rate: 96_000,
+                encoding: WavEncoding::Float32,
+                ..WavOptions::default()
+            },
+            |_, _| panic!("oversized export must not start"),
+        );
+        assert!(
+            result
+                .err()
+                .is_some_and(|err| err.to_string().contains("4 GiB"))
+        );
+        assert_eq!(folder.path().read_dir()?.count(), 0);
+        Ok(())
+    }
 
     #[test]
     fn disk_source_reads_across_blocks_and_survives_original_file_removal() -> Result<()> {

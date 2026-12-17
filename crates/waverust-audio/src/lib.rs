@@ -1,3 +1,4 @@
+mod eq;
 pub mod input;
 pub mod mix;
 pub mod output;

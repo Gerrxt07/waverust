@@ -1,3 +1,4 @@
+use crate::eq::{Eq, RADIUS};
 use std::sync::Arc;
 use waverust_core::{Audio, Clip, Frame, Library, Pattern, Session};
 
@@ -7,6 +8,7 @@ struct Voice {
     gain: Frame,
     fade_in: usize,
     fade_out: usize,
+    eq: Option<Eq>,
 }
 
 pub struct Mix {
@@ -46,6 +48,7 @@ impl Mix {
                     },
                     fade_in,
                     fade_out,
+                    eq: Eq::new(clip.effects.eq_db),
                 });
             }
         }
@@ -117,23 +120,21 @@ impl Mix {
                     chunk_start - voice.clip.start
                 };
             let samples = &mut filtered[..destinations.len()];
-            if let Some(spectral) = filter {
-                const WINDOW: usize = waverust_core::model::SPECTRAL_WINDOW;
-                const HOP: usize = WINDOW / 2;
-                let context_start = (source / HOP).saturating_sub(1) * HOP;
-                let context_end = (source + destinations.len() + WINDOW).min(voice.audio.len());
-                let mut context = [[0.0; 2]; WINDOW * 3];
-                let context = &mut context[..context_end - context_start];
-                voice.audio.read_into(context_start, context)?;
-                spectral.reduce(
-                    context,
-                    source - context_start,
-                    samples,
-                    &effects.noise_profile,
-                    effects.noise_strength,
-                );
+            if let Some(eq) = &voice.eq {
+                let left = (source - voice.clip.offset).min(RADIUS);
+                let right =
+                    (voice.clip.offset + voice.clip.length - source - samples.len()).min(RADIUS);
+                let mut context = [[0.0; 2]; crate::output::BLOCK + 2 * RADIUS];
+                let end = RADIUS + samples.len();
+                Self::read_source(
+                    voice,
+                    filter,
+                    source - left,
+                    &mut context[RADIUS - left..end + right],
+                )?;
+                eq.process(&context[..end + RADIUS], samples);
             } else {
-                voice.audio.read_into(source, samples)?;
+                Self::read_source(voice, filter, source, samples)?;
             }
             if effects.reversed {
                 samples.reverse();
@@ -154,6 +155,32 @@ impl Mix {
                 dst[1] += src[1] * voice.gain[1] * envelope;
             }
         }
+        Ok(())
+    }
+
+    fn read_source(
+        voice: &Voice,
+        spectral: Option<&waverust_dsp::spectral::Spectral>,
+        source: usize,
+        samples: &mut [Frame],
+    ) -> std::io::Result<()> {
+        let Some(spectral) = spectral else {
+            return voice.audio.read_into(source, samples);
+        };
+        const WINDOW: usize = waverust_core::model::SPECTRAL_WINDOW;
+        const HOP: usize = WINDOW / 2;
+        let context_start = (source / HOP).saturating_sub(1) * HOP;
+        let context_end = (source + samples.len() + WINDOW).min(voice.audio.len());
+        let mut context = [[0.0; 2]; WINDOW * 3];
+        let context = &mut context[..context_end - context_start];
+        voice.audio.read_into(context_start, context)?;
+        spectral.reduce(
+            context,
+            source - context_start,
+            samples,
+            &voice.clip.effects.noise_profile,
+            voice.clip.effects.noise_strength,
+        );
         Ok(())
     }
 }

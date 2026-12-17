@@ -1,4 +1,6 @@
-use crate::Studio;
+use crate::{Studio, jobs::Job};
+use std::path::PathBuf;
+use std::sync::Arc;
 use waverust_core::{Clip, ClipEffects, ClipId, model::SPECTRAL_WINDOW};
 
 pub enum EffectEdit {
@@ -126,35 +128,108 @@ impl Studio {
     }
 
     pub fn crossfade_clip(&mut self, id: ClipId) {
-        let Some((row, index)) = self.clip_location(id) else {
+        let Some((row, _)) = self.clip_location(id) else {
             return;
         };
-        let track = &self.session.tracks[row];
-        let clip = &track.clips[index];
-        let other = track
-            .clips
-            .iter()
-            .filter(|other| {
-                other.id != id
-                    && other.start < clip.start
-                    && other.end() > clip.start
-                    && other.end() <= clip.end()
-            })
-            .max_by_key(|other| other.start);
-        let Some(other) = other else {
-            self.set_status("Crossfade needs an earlier overlapping clip on this track.");
+        let pair = if self.group.len() == 2 && self.group.contains(&id) {
+            self.group
+                .iter()
+                .filter_map(|&id| self.clip(id))
+                .collect::<Vec<_>>()
+        } else {
+            let Some(clip) = self.clip(id) else { return };
+            let other = self.session.tracks[row]
+                .clips
+                .iter()
+                .filter(|other| {
+                    other.start < clip.start
+                        && other.end() <= clip.end()
+                        && other.end() > clip.start
+                        && !other.effects.silent
+                })
+                .max_by_key(|other| other.start);
+            other.map_or_else(Vec::new, |other| vec![other, clip])
+        };
+        let [a, b] = pair.as_slice() else {
+            self.set_status("Shift-select two overlapping clips to crossfade across tracks.");
             return;
         };
-        let frames = other.end() - clip.start;
-        let other_id = other.id;
-        self.store_undo();
-        if let Some(other) = self.session.clip_mut(other_id) {
-            other.fade_out = frames;
+        let (first, second) = if a.start < b.start { (a, b) } else { (b, a) };
+        if first.start == second.start
+            || first.end() <= second.start
+            || first.end() > second.end()
+            || first.effects.silent
+            || second.effects.silent
+        {
+            self.set_status("Overlap the end of one audio clip with the start of the other.");
+            return;
         }
-        if let Some(clip) = self.session.clip_mut(id) {
+        let frames = first.end() - second.start;
+        let (first, second) = (first.id, second.id);
+        self.store_undo();
+        if let Some(clip) = self.session.clip_mut(first) {
+            clip.fade_out = frames;
+        }
+        if let Some(clip) = self.session.clip_mut(second) {
             clip.fade_in = frames;
         }
         self.refresh_playing_mix();
+        self.set_status("Crossfade added");
+    }
+
+    /// Render source audio into a new WAV, keeping the original available for undo.
+    pub fn render_clip(&mut self, id: ClipId, length: usize, semitones: f64, path: PathBuf) {
+        let Some(clip) = self.clip(id).cloned() else {
+            return;
+        };
+        let Some(source) = self.audio.get(&clip.path).cloned() else {
+            return;
+        };
+        let ratio = length as f64 / clip.length as f64;
+        if !(0.25..=4.0).contains(&ratio)
+            || !(-12.0..=12.0).contains(&semitones)
+            || length > waverust_core::MAX_FRAMES - clip.start
+        {
+            self.set_status("Keep duration between 25% and 400% and within the timeline, and pitch within ±12 semitones.");
+            return;
+        }
+        if length == clip.length && semitones == 0.0 {
+            self.set_status("Length and pitch are unchanged");
+            return;
+        }
+        let remaining = waverust_storage::MAX_PROJECT_AUDIO
+            .saturating_sub(self.audio.values().map(|file| file.len()).sum());
+        if length > remaining {
+            self.set_status("Rendered source would exceed the project's audio limit");
+            return;
+        }
+        if self.audio.contains_key(&path) || path.exists() {
+            self.set_status("Choose a new WAV filename for the rendered clip");
+            return;
+        }
+        self.controlled_job("Rendering stretch and pitch…", move |progress| {
+            let pitch = 2.0_f64.powf(semitones / 12.0);
+            let mut done = 0;
+            let (wav, audio) = waverust_storage::codec::prepare_source(&path, length, |write| {
+                waverust_dsp::stretch::render(
+                    &source,
+                    clip.offset..clip.offset + clip.length,
+                    length,
+                    pitch,
+                    |frames| {
+                        write(frames)?;
+                        done += frames.len();
+                        progress.report(done, length)
+                    },
+                )
+            })?;
+            Ok(Job::ClipRendered {
+                original: clip,
+                path,
+                wav,
+                audio: Arc::new(audio),
+            })
+        });
     }
 
     pub fn capture_noise_profile(&self, id: ClipId) -> Option<Vec<f32>> {

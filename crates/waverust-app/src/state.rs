@@ -12,7 +12,7 @@ use waverust_audio::{AudioEngine, Output, Result};
 use waverust_core::{Clip, ClipId, Library, Preferences, SAMPLE_RATE, Session, TrackId};
 use waverust_storage as storage;
 
-pub const MIN_TIMELINE_ZOOM: f32 = 0.25;
+pub const MIN_TIMELINE_ZOOM: f32 = 0.05;
 pub const MAX_TIMELINE_ZOOM: f32 = SAMPLE_RATE as f32 * 12.0;
 
 pub struct ClipDrag {

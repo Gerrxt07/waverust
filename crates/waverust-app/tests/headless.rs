@@ -355,3 +355,75 @@ fn spectrogram_analyzes_selected_source_range_in_background() {
     assert_eq!(bin, 32);
     assert!(!studio.dirty);
 }
+
+#[test]
+fn processed_clip_reopens_and_can_be_undone() -> waverust_audio::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dst = dir.path().join("Processed.wav");
+    let source = PathBuf::from("Original.wav");
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio
+        .audio
+        .insert(source.clone(), Arc::new(Audio::new(vec![[0.25; 2]; 8000])));
+    let track = studio.session.add_track("Test".into());
+    let start = 90 * 60 * SAMPLE_RATE as usize;
+    let id = studio
+        .session
+        .insert_clip(track, Clip::new(source.clone(), start, 500, 7000))
+        .unwrap();
+    let original = studio.clip(id).unwrap().clone();
+    studio.render_clip(id, 6000, 2.0, dst.clone());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while studio.pending.is_some() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        studio.poll();
+    }
+    assert_eq!(studio.status, "Rendered clip ready");
+    let rendered = studio.clip(id).unwrap();
+    assert_eq!(
+        (
+            &rendered.path,
+            rendered.start,
+            rendered.offset,
+            rendered.length
+        ),
+        (&dst, start, 0, 6000)
+    );
+    let project = dir.path().join("Long set.wave");
+    storage::save(&project, &studio.session)?;
+    let (loaded, audio) = storage::open(&project)?;
+    assert_eq!(loaded.end(), start + 6000);
+    assert_eq!(loaded.clip(id), Some(rendered));
+    assert_eq!(
+        audio[&dst].read_range(0..6000)?,
+        studio.audio[&dst].read_range(0..6000)?
+    );
+    studio.run(Action::Undo, &NoopDialogs);
+    assert_eq!(studio.clip(id), Some(&original));
+    studio.run(Action::Redo, &NoopDialogs);
+    assert_eq!(studio.clip(id), loaded.clip(id));
+    Ok(())
+}
+
+#[test]
+fn crossfade_two_selected_tracks_as_one_edit() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let first = studio.session.add_track("Outgoing".into());
+    let second = studio.session.add_track("Incoming".into());
+    let a = studio
+        .session
+        .insert_clip(first, Clip::new("out.wav".into(), 0, 0, 100))
+        .unwrap();
+    let b = studio
+        .session
+        .insert_clip(second, Clip::new("in.wav".into(), 75, 0, 100))
+        .unwrap();
+    studio.pick_clips(0, Some(a), false);
+    studio.pick_clips(1, Some(b), true);
+    studio.crossfade_clip(studio.selected.unwrap());
+    assert_eq!(studio.clip(a).unwrap().fade_out, 25);
+    assert_eq!(studio.clip(b).unwrap().fade_in, 25);
+    studio.run(Action::Undo, &NoopDialogs);
+    assert_eq!(studio.clip(a).unwrap().fade_out, 0);
+    assert_eq!(studio.clip(b).unwrap().fade_in, 0);
+}

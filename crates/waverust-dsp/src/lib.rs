@@ -8,3 +8,5 @@ pub use waverust_core::{Frame, MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames, snap}
 pub trait Processor: Send {
     fn process(&mut self, frames: &mut [Frame]);
 }
+
+pub mod stretch;

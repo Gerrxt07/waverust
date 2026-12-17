@@ -99,8 +99,9 @@ impl Studio {
                     let length = file.len();
                     if frame + length > MAX_FRAMES {
                         errors.push(format!(
-                            "{}: Clip would exceed the 30-minute timeline",
-                            display_name(&path)
+                            "{}: Clip would exceed the {}-minute timeline",
+                            display_name(&path),
+                            waverust_core::model::MAX_MINUTES
                         ));
                         continue;
                     }
@@ -169,6 +170,38 @@ impl Studio {
             }
             Ok(Job::PortableSaved(path)) => {
                 self.set_status(format!("Saved portable copy {}", display_name(&path)))
+            }
+            Ok(Job::ClipRendered {
+                original,
+                path,
+                wav,
+                audio,
+            }) => {
+                if self.clip(original.id) != Some(&original) || self.audio.contains_key(&path) {
+                    self.set_status("Clip or destination changed during rendering");
+                    return;
+                }
+                if let Err(error) = wav.persist_new(&path) {
+                    self.set_status(format!("Could not save rendered clip: {error}"));
+                    return;
+                }
+                let length = audio.len();
+                self.store_undo();
+                self.audio.insert(path.clone(), audio);
+                let mut clip = original.clone();
+                clip.path = path;
+                clip.offset = 0;
+                clip.length = length;
+                clip.fade_in =
+                    (original.fade_in as u64 * length as u64 / original.length as u64) as usize;
+                clip.fade_out =
+                    (original.fade_out as u64 * length as u64 / original.length as u64) as usize;
+                if let Some(target) = self.session.clip_mut(original.id) {
+                    *target = clip;
+                }
+                self.range = None;
+                self.update_mix();
+                self.set_status("Rendered clip ready");
             }
             Ok(Job::ExportReady(path, wav)) => {
                 let clips = wav.peak > 1.0;

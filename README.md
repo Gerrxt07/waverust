@@ -25,7 +25,7 @@ Projects created with the older Beat Maker workspace still open: their pattern d
 
 Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header. Muted tracks and tracks excluded by solo appear gray. Explicit mute still applies to soloed tracks.
 
-Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 30 minutes. A project can load up to 60 minutes of source audio in total. Tempo detection estimates a steady beat across up to two minutes, then refines the period between analysis steps to reduce grid drift. The grid moves when BPM changes and clip audio keeps its original speed.
+Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 120 minutes. A project can load up to eight hours of source audio in total. Tempo detection estimates a steady beat across up to two minutes, then refines the period between analysis steps to reduce grid drift. Changing project BPM moves the grid. To match a clip to a different tempo, use Stretch and pitch.
 
 ## Audio engine
 
@@ -58,7 +58,8 @@ The **Master** slider in **Settings → Audio output** applies to monitoring.
 WAV export uses track and clip settings.
 
 Select a clip and open **Clip effects** for gain, reverse, silence, fade curve,
-and spectral noise reduction. Clips keep their original audio. Undo restores
+spectral noise reduction, and a three-band EQ. The EQ controls low, mid and high
+bands with transitions near 250 Hz and 2.5 kHz. Clips keep their original audio. Undo restores
 the previous project settings. With a time range selected, peak normalization,
 gain changes and silence split overlapping clips on the selected track so only
 the range changes. **Insert silent clip** fills a range without a source file.
@@ -71,6 +72,21 @@ with added tonal noise is not a substitute for listening to your own material.
 ```sh
 cargo bench -p waverust-dsp --bench tempo --locked
 ```
+
+## Stretch, pitch and crossfade
+
+Select a clip and open **Clip effects → Stretch and pitch**. Set length as a
+percentage of the current clip and pitch in semitones. For example, to fit
+138 BPM into a 142 BPM grid, set length to approximately 97.18% and pitch to 0.
+Choose **Render to new WAV…** and save to a new filename. WaveRust replaces the
+clip in place after rendering, keeps its effects and scales its fade handles.
+Undo restores the original clip. The project references the rendered WAV when
+saved, so keep that file with your other sources.
+
+To crossfade across tracks, overlap the outgoing clip's end with the incoming
+clip's start. Shift-select both and use **Clip effects → Crossfade**.
+WaveRust sets both fade handles to the overlap length. Adjust the handles to
+fine-tune the transition.
 
 ## Move or relink a project
 
@@ -96,6 +112,8 @@ Set **Settings → WAV export** before using **File → Export WAV**. Choose
 44.1, 48, 88.2 or 96 kHz, mono or stereo, and 16-bit PCM, 24-bit PCM or 32-bit
 float. Dither applies only to integer PCM. The track and time-range options
 export the current selection and preserve timeline timing within the range.
+If an export would exceed standard WAV’s 4 GiB limit, reduce sample rate or bit
+depth, or export the timeline in parts.
 
 Import and export show progress with a cancel button in the status bar.
 If the rendered WAV exceeds 0 dBFS, WaveRust waits for confirmation before
@@ -111,8 +129,8 @@ the existing ring buffer.
 
 Set **Settings → Audio cache** to limit the shared decoded-block cache in RAM.
 This budget covers cached source blocks. Waveform peaks, analysis windows and
-the playback ring use separate memory. The arrangement limit remains 30 minutes.
-A project can reference up to 60 minutes of source audio.
+the playback ring use separate memory. Eight hours of decoded stereo source audio
+can use about 11 GB of temporary disk space.
 
 ## Edit history
 
