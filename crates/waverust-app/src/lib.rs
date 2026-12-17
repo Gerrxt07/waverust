@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod editing;
+pub mod effects;
 pub mod events;
 pub mod jobs;
 pub mod playback;

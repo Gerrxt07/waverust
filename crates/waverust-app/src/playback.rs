@@ -14,6 +14,35 @@ impl Studio {
         }
     }
 
+    pub fn refresh_playing_mix(&mut self) {
+        if self.playing
+            && let Some(output) = self.output.as_deref()
+        {
+            output.replace_mix(Mix::new_with_crossfade(
+                &self.session,
+                &self.audio,
+                self.preferences.auto_crossfade,
+            ));
+        }
+    }
+
+    pub fn set_master_db(&mut self, db: f32) {
+        self.preferences.master_db = db;
+        if let Some(output) = self.output.as_deref_mut() {
+            output.set_master_db(db);
+        }
+    }
+
+    pub fn master_peak(&self) -> f32 {
+        self.output.as_deref().map_or(0.0, AudioEngine::master_peak)
+    }
+
+    pub fn track_peak(&self, track: waverust_core::TrackId) -> f32 {
+        self.output
+            .as_deref()
+            .map_or(0.0, |output| output.track_peak(track))
+    }
+
     pub fn set_tempo(&mut self, guess: Option<waverust_dsp::Tempo>) {
         if let Some(guess) = guess {
             self.session.bpm = guess.bpm;
@@ -156,8 +185,10 @@ impl Studio {
         let device = self.preferences.output_device.clone();
         let buffer = self.preferences.audio_buffer_frames;
         let looped = self.preferences.loop_playback;
+        let master_db = self.preferences.master_db;
         if let Some(output) = self.output() {
             output.configure(device.as_deref(), buffer);
+            output.set_master_db(master_db);
             output.play(mix, start, looped);
             if let Some(error) = output.take_error() {
                 self.playing = false;

@@ -6,6 +6,7 @@ use waverust_dsp as tempo;
 pub struct TrackEdit {
     pub name: String,
     pub gain: f32,
+    pub pan: f32,
     pub mute: bool,
     pub solo: bool,
     pub color: [u8; 3],
@@ -469,16 +470,17 @@ impl Studio {
         }
         self.store_undo();
         let track = &mut self.session.tracks[row];
-        let audio_changed =
-            (track.gain, track.mute, track.solo) != (edit.gain, edit.mute, edit.solo);
+        let audio_changed = (track.gain, track.pan, track.mute, track.solo)
+            != (edit.gain, edit.pan, edit.mute, edit.solo);
         track.name = edit.name;
         track.gain = edit.gain;
+        track.pan = edit.pan;
         track.mute = edit.mute;
         track.solo = edit.solo;
         track.color = edit.color;
         track.waveform = edit.waveform;
         if audio_changed {
-            self.update_mix();
+            self.refresh_playing_mix();
         }
     }
 

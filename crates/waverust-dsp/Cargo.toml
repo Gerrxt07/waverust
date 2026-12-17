@@ -6,3 +6,9 @@ publish = false
 
 [dependencies]
 waverust-core = { path = "../waverust-core" }
+
+rustfft = "6.4"
+
+[[bench]]
+name = "tempo"
+harness = false

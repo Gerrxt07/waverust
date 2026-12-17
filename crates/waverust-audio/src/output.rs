@@ -5,14 +5,15 @@ use cpal::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::error::Error;
+use std::sync::Mutex;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
     mpsc,
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use waverust_core::{Frame, SAMPLE_RATE};
+use waverust_core::{Frame, SAMPLE_RATE, TrackId};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 pub const BLOCK: usize = 512;
@@ -21,6 +22,14 @@ pub trait AudioEngine {
     fn configure(&mut self, _device: Option<&str>, _buffer_frames: Option<u32>) {}
     fn play(&mut self, mix: Mix, start: usize, looped: bool);
     fn update_loop(&self, mix: Mix);
+    fn replace_mix(&self, _mix: Mix) {}
+    fn set_master_db(&mut self, _db: f32) {}
+    fn master_peak(&self) -> f32 {
+        0.0
+    }
+    fn track_peak(&self, _track: TrackId) -> f32 {
+        0.0
+    }
     fn position(&self) -> Option<usize>;
     fn take_error(&mut self) -> Option<String> {
         None
@@ -34,6 +43,7 @@ pub struct Output {
     buffer_frames: Option<u32>,
     transport: Option<Transport>,
     error: Option<String>,
+    master_db: f32,
 }
 
 /// Observed device callback timing and starvation for the current transport.
@@ -84,7 +94,10 @@ impl AudioEngine for Output {
             start,
             looped,
         ) {
-            Ok(transport) => self.transport = Some(transport),
+            Ok(transport) => {
+                self.transport = Some(transport);
+                self.set_master_db(self.master_db);
+            }
             Err(error) => self.error = Some(error.to_string()),
         }
     }
@@ -95,6 +108,45 @@ impl AudioEngine for Output {
         {
             let _ = transport.updates.send(mix);
         }
+    }
+
+    fn replace_mix(&self, mix: Mix) {
+        if let Some(transport) = &self.transport {
+            let _ = transport.updates.send(mix);
+        }
+    }
+
+    fn set_master_db(&mut self, db: f32) {
+        self.master_db = if db.is_finite() {
+            db.clamp(-60.0, 0.0)
+        } else {
+            0.0
+        };
+        if let Some(transport) = &self.transport {
+            transport.state.master.store(
+                10.0_f32.powf(self.master_db / 20.0).to_bits(),
+                Ordering::Relaxed,
+            );
+        }
+    }
+
+    fn master_peak(&self) -> f32 {
+        self.transport.as_ref().map_or(0.0, |transport| {
+            f32::from_bits(transport.state.peak.swap(0, Ordering::Relaxed))
+        })
+    }
+
+    fn track_peak(&self, track: TrackId) -> f32 {
+        self.transport
+            .as_ref()
+            .and_then(|transport| transport.state.track_peaks.try_lock().ok())
+            .and_then(|peaks| {
+                peaks
+                    .iter()
+                    .find(|(id, _)| *id == track)
+                    .map(|(_, peak)| *peak)
+            })
+            .unwrap_or(0.0)
     }
 
     fn position(&self) -> Option<usize> {
@@ -134,6 +186,9 @@ struct StreamState {
     consumed: AtomicUsize,
     underruns: AtomicUsize,
     max_lead_us: AtomicUsize,
+    master: AtomicU32,
+    peak: AtomicU32,
+    track_peaks: Mutex<Vec<(TrackId, f32)>>,
 }
 
 struct Transport {
@@ -195,6 +250,7 @@ impl Transport {
         let state = Arc::new(StreamState::default());
         let (updates, receiver) = mpsc::channel();
         let mut render = Render::new(mix, start, looped, receiver, rate);
+        render.meters = Some(Arc::clone(&state));
         fill(&mut producer, &mut render, &state);
         let stream = output_stream(
             &device,
@@ -285,6 +341,8 @@ fn build_output<T: SizedSample + FromSample<f32>>(
     state: &Arc<StreamState>,
 ) -> Result<Stream> {
     let channels = usize::from(config.channels);
+    let ramp = (config.sample_rate.0 as f32 * 0.005).max(1.0);
+    let mut gain = 0.0_f32;
     let status = Arc::clone(state);
     let error = Arc::clone(state);
     Ok(device.build_output_stream(
@@ -297,6 +355,8 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     Ordering::Relaxed,
                 );
             }
+            let target = f32::from_bits(status.master.load(Ordering::Relaxed));
+            let mut peak = 0.0_f32;
             let mut consumed = 0;
             let mut missed = false;
             for out in data.chunks_mut(channels) {
@@ -320,6 +380,12 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                         [0.0; 2]
                     }
                 };
+                gain += (target - gain).clamp(-1.0 / ramp, 1.0 / ramp);
+                let frame = frame.map(|sample| {
+                    let scaled = sample * gain;
+                    peak = peak.max(scaled.abs());
+                    scaled.clamp(-1.0, 1.0)
+                });
                 if let [mono] = out {
                     *mono = T::from_sample((frame[0] + frame[1]) * 0.5);
                 } else {
@@ -331,6 +397,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     }
                 }
             }
+            status.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
             status.consumed.fetch_add(consumed, Ordering::Relaxed);
             if missed {
                 status.underruns.fetch_add(1, Ordering::Relaxed);
@@ -356,6 +423,7 @@ struct Render {
     phase: u64,
     left: Option<Frame>,
     right: Option<Frame>,
+    meters: Option<Arc<StreamState>>,
 }
 
 impl Render {
@@ -372,16 +440,17 @@ impl Render {
             phase: 0,
             left: None,
             right: None,
+            meters: None,
         }
     }
 
     fn project_frame(&mut self) -> Option<Frame> {
         if self.offset == self.valid {
-            if self.looped
-                && let Some(mix) = self.updates.try_iter().last()
-            {
-                self.mix = mix;
-            }
+            let previous = self
+                .updates
+                .try_iter()
+                .last()
+                .map(|mix| std::mem::replace(&mut self.mix, mix));
             if self.frame >= self.mix.end {
                 if !self.looped || self.mix.end == 0 {
                     return None;
@@ -389,7 +458,25 @@ impl Render {
                 self.frame %= self.mix.end;
             }
             self.valid = BLOCK.min(self.mix.end - self.frame);
-            self.mix.render(self.frame, &mut self.block[..self.valid]);
+            let output = &mut self.block[..self.valid];
+            if let Some(state) = &self.meters
+                && let Ok(mut peaks) = state.track_peaks.try_lock()
+            {
+                self.mix.render_metered(self.frame, output, &mut peaks);
+            } else {
+                self.mix.render_unclamped(self.frame, output);
+            }
+            if let Some(previous) = previous {
+                let ramp = self.valid.min(SAMPLE_RATE as usize / 200);
+                let mut old = [[0.0; 2]; BLOCK];
+                previous.render_unclamped(self.frame, &mut old[..ramp]);
+                for (i, (new, old)) in self.block.iter_mut().zip(old).take(ramp).enumerate() {
+                    let weight = (i + 1) as f32 / ramp as f32;
+                    *new = std::array::from_fn(|channel| {
+                        old[channel] + (new[channel] - old[channel]) * weight
+                    });
+                }
+            }
             self.frame += self.valid;
             self.offset = 0;
         }

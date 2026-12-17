@@ -6,6 +6,8 @@ pub mod timing;
 
 pub use beat::{Lane, MAX_BARS, MAX_LANES, Pattern, STEPS_PER_BAR, built_in};
 pub use id::{ClipId, TrackId};
-pub use model::{Audio, COLORS, Clip, Library, MAX_FRAMES, PEAK_BLOCK, Session, Track};
+pub use model::{
+    Audio, COLORS, Clip, ClipEffects, Library, MAX_FRAMES, PEAK_BLOCK, Session, Track,
+};
 pub use preferences::{Action, Appearance, Binding, Preferences, Theme, ZoomAnchor};
 pub use timing::{Frame, MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames, display_name, snap};

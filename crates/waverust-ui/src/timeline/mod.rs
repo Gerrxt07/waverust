@@ -380,6 +380,7 @@ pub fn arrangement(
 
                 let mut name_buf = track.name.clone();
                 let mut gain = track.gain;
+                let mut pan = track.pan;
                 let mut mute = track.mute;
                 let mut solo = track.solo;
                 let mut track_color = track.color;
@@ -618,12 +619,27 @@ pub fn arrangement(
                         a || b
                     })
                     .inner;
+                let mut pan_ui = ui.new_child(
+                    UiBuilder::new().id_salt(("pan", track_id))
+                        .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 88.0), vec2(HEADER - 24.0, 20.0)))
+                        .layout(Layout::left_to_right(Align::Center)),
+                );
+                pan_ui.spacing_mut().interact_size.y = 18.0;
+                pan_ui.spacing_mut().slider_width = 92.0;
+                pan_ui.label("Pan");
+                changed |= pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
+                    .on_hover_text("Stereo balance · left / center / right").changed();
+                let peak = studio.track_peak(track_id);
+                pan_ui.add_sized([48.0, 8.0], egui::ProgressBar::new(((20.0 * peak.log10() + 60.0) / 60.0).clamp(0.0, 1.0))
+                    .fill(if peak > 1.0 { palette.mute } else { palette.accent }))
+                    .on_hover_text(format!("Track peak: {:.1} dBFS", 20.0 * peak.log10()));
                 if changed && !pending {
                     edit = Some((
                         row,
                         TrackEdit {
                             name: name_buf,
                             gain,
+                            pan,
                             mute,
                             solo,
                             color: track_color,

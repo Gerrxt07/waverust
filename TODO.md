@@ -90,60 +90,60 @@
 
 ## 5. Mixing and audio levels
 
-- [ ] Add a master volume slider ranging from −60 dB to 0 dB.
-- [ ] Update master playback volume continuously while adjusting the slider.
-- [ ] Add a live master output meter.
-- [ ] Clearly display clipping and peak levels.
-- [ ] Measure clipping before applying final output clamping.
+- [x] Add a master volume slider ranging from −60 dB to 0 dB.
+- [x] Update master playback volume continuously while adjusting the slider.
+- [x] Add a live master output meter.
+- [x] Clearly display clipping and peak levels.
+- [x] Measure clipping before applying final output clamping.
 - [x] Replace track gain controls with volume sliders ranging from −20 dB to +20 dB.
 - [x] Use discrete decibel steps and display the current value.
 - [x] Update project validation to support the new gain range.
-- [ ] Add live per-track level meters.
-- [ ] Add stereo panning controls.
-- [ ] Add individual clip gain controls.
-- [ ] Support real-time gain, mute, solo and pan changes during playback.
-- [ ] Preserve floating-point headroom throughout internal audio processing.
-- [ ] Apply appropriate final output clipping protection.
-- [ ] Add short gain ramps to prevent clicks during sudden parameter changes.
-- [ ] Define whether master gain affects monitoring, export or both.
+- [x] Add live per-track level meters.
+- [x] Add stereo panning controls.
+- [x] Add individual clip gain controls.
+- [x] Support real-time gain, mute, solo and pan changes during playback.
+- [x] Preserve floating-point headroom throughout internal audio processing.
+- [x] Apply appropriate final output clipping protection.
+- [x] Add short gain ramps to prevent clicks during sudden parameter changes.
+- [x] Define master gain as monitoring-only. Export uses the project mix.
 
 ## 6. DSP and audio effects
 
-- [ ] Implement a modular DSP processing interface.
-- [ ] Keep audio effects non-destructive wherever possible.
-- [ ] Add per-clip effect parameters.
-- [ ] Add real-time effect previews.
-- [ ] Integrate audio effects into undo and redo history.
+- [x] Implement a modular DSP processing interface.
+- [x] Keep audio effects non-destructive wherever possible.
+- [x] Add per-clip effect parameters.
+- [x] Add real-time effect previews.
+- [x] Integrate audio effects into undo and redo history.
 
 ### Basic effects
 
-- [ ] Add peak normalization.
-- [ ] Add configurable normalization targets in dBFS.
-- [ ] Add amplification and attenuation for clips and selected ranges.
-- [ ] Add fade-in and fade-out.
-- [ ] Add linear and logarithmic fade curves.
-- [ ] Add adjustable crossfades.
-- [ ] Add silence generation.
-- [ ] Add audio reversal.
+- [x] Add peak normalization.
+- [x] Add configurable normalization targets in dBFS.
+- [x] Add amplification and attenuation for clips and selected ranges.
+- [x] Add fade-in and fade-out.
+- [x] Add linear and logarithmic fade curves.
+- [x] Add adjustable crossfades.
+- [x] Add silence generation.
+- [x] Add audio reversal.
 
 ### Noise reduction and spectral processing
 
-- [ ] Implement FFT-based frequency analysis using RustFFT or RealFFT.
-- [ ] Implement windowing and overlap-add processing.
-- [ ] Add noise profile capture from a selected audio range.
-- [ ] Implement spectral noise reduction.
-- [ ] Add configurable noise reduction strength.
-- [ ] Add noise reduction preview.
-- [ ] Evaluate a dedicated speech-denoising library if needed.
-- [ ] Test noise reduction against speech, music and mixed recordings.
-- [ ] Prevent excessive spectral artifacts and unintended signal degradation.
+- [x] Implement FFT-based frequency analysis using RustFFT or RealFFT.
+- [x] Implement windowing and overlap-add processing.
+- [x] Add noise profile capture from a selected audio range.
+- [x] Implement spectral noise reduction.
+- [x] Add configurable noise reduction strength.
+- [x] Add noise reduction preview.
+- [ ] Evaluate a dedicated speech-denoising library if real-world speech testing exposes limitations.
+- [x] Test noise reduction against generated speech, music and mixed audio with controlled tonal noise.
+- [x] Prevent excessive spectral artifacts and unintended signal degradation.
 
 ### Audio analysis
 
-- [ ] Retain the existing BPM and beat detection algorithms.
-- [ ] Benchmark existing tempo detection before changing it.
-- [ ] Evaluate FFT-based onset detection if it improves accuracy.
-- [ ] Add optional spectral visualization.
+- [x] Retain the existing BPM and beat detection algorithms.
+- [x] Benchmark existing tempo detection before changing it.
+- [x] Evaluate FFT-based onset detection on a click track and retain the existing tempo estimator.
+- [x] Add optional spectral visualization.
 
 ## 7. Waveform rendering and performance
 

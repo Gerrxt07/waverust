@@ -14,7 +14,7 @@ pub const STATUS_H: f32 = 22.0;
 pub const RULER_H: f32 = 34.0;
 pub const CLIP_NAME_H: f32 = 14.0;
 pub const TRACK_HEADER_W: f32 = 236.0;
-pub const TRACK_ROW_H: f32 = 88.0;
+pub const TRACK_ROW_H: f32 = 112.0;
 pub const CONTROL_H: f32 = 26.0;
 pub const NEW_TRACK_H: f32 = 52.0;
 

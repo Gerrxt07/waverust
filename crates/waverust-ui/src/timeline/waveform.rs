@@ -122,7 +122,16 @@ pub fn paint_clip(
                 let points: Vec<_> = samples
                     .clone()
                     .map(|frame| {
-                        let value = file.frames[clip.offset + frame - start][channel];
+                        let index = if clip.effects.reversed {
+                            start + clip.length - frame - 1
+                        } else {
+                            frame - start
+                        };
+                        let value = if clip.effects.silent {
+                            0.0
+                        } else {
+                            file.frames[clip.offset + index][channel]
+                        };
                         pos2(axis.x(frame as f64), y - value * amplitude)
                     })
                     .collect();
@@ -150,9 +159,17 @@ pub fn paint_clip(
             while pixel < body_rect.right() {
                 let a = (axis.frame(pixel).floor() as usize).clamp(start, end - 1);
                 let b = (axis.frame(pixel + 1.0).ceil() as usize).clamp(a + 1, end);
-                let height = (file.peak(clip.offset + a - start, clip.offset + b - start)
-                    * max_amp)
-                    .max(0.5);
+                let (a, b) = if clip.effects.reversed {
+                    (end - b, end - a)
+                } else {
+                    (a - start, b - start)
+                };
+                let peak = if clip.effects.silent {
+                    0.0
+                } else {
+                    file.peak(clip.offset + a, clip.offset + b)
+                };
+                let height = (peak * max_amp).max(0.5);
                 wave_painter.line_segment(
                     [pos2(pixel, center - height), pos2(pixel, center + height)],
                     Stroke::new(1.0_f32, wave),

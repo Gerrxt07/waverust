@@ -52,6 +52,27 @@ The second plays silence on the default output and reports time to the first
 callback, CPAL's callback-to-device timing estimate, and underrun callbacks.
 The device timing estimate excludes the mixer queue and is not end-to-end latency.
 
+## Mixing and clip effects
+
+The **Master** slider applies to monitoring. Its meter reports the peak after
+master gain and before clipping protection. Track meters show post-fader,
+post-pan peaks before the master stage. WAV export uses track and clip settings.
+
+Select a clip and open **Clip effects** for gain, reverse, silence, fade curve,
+and spectral noise reduction. Clips keep their original audio. Undo restores
+the previous project settings. With a time range selected, peak normalization,
+gain changes and silence split overlapping clips on the selected track so only
+the range changes. **Insert silent clip** fills a range without a source file.
+
+To reduce stationary noise, select a noise-only part of the source and capture
+its profile. Apply the profile to a clip and adjust **Noise reduction** while
+playing. Expand **Noise spectrum** to inspect the profile. A controlled test
+with added tonal noise is not a substitute for listening to your own material.
+
+```sh
+cargo bench -p waverust-dsp --bench tempo --locked
+```
+
 ## Build and run
 
 Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install the Xcode command line tools.

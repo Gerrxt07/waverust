@@ -1,4 +1,5 @@
 pub mod dialogs;
+mod effects;
 pub mod file_drop;
 pub mod settings;
 pub mod shortcuts;

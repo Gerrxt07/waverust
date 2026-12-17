@@ -8,6 +8,7 @@ publish = false
 cpal = "0.16"
 rtrb = "0.3"
 waverust-core = { path = "../waverust-core" }
+waverust-dsp = { path = "../waverust-dsp" }
 
 [[bench]]
 name = "mix"

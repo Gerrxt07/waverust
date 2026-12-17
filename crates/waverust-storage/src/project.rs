@@ -35,7 +35,15 @@ pub fn open(path: &Path) -> Result<(Session, Library)> {
     let sources = session
         .tracks
         .iter()
-        .flat_map(|t| t.clips.iter().map(|clip| &clip.path))
+        .flat_map(|t| {
+            t.clips
+                .iter()
+                .filter(|clip| {
+                    !(clip.effects.silent
+                        && clip.path == Path::new(waverust_core::model::GENERATED_SILENCE))
+                })
+                .map(|clip| &clip.path)
+        })
         .chain(session.pattern.lanes.iter().map(|lane| &lane.sample));
     for path in sources {
         if files.contains_key(path) {

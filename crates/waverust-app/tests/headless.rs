@@ -224,3 +224,45 @@ fn headless_playback_and_import_emit_events() -> waverust_audio::Result<()> {
     assert_eq!(studio.cursor, 0);
     Ok(())
 }
+
+#[test]
+fn clip_effects_apply_only_to_the_selected_range_and_undo_cleanly() {
+    use waverust_app::effects::EffectEdit;
+    use waverust_audio::Mix;
+    use waverust_core::{Audio, Clip, Track};
+    let mut studio = Studio::with_preferences(waverust_core::Preferences::default());
+    let path: std::path::PathBuf = "effect.wav".into();
+    studio.audio.insert(
+        path.clone(),
+        std::sync::Arc::new(Audio::new(vec![[0.25; 2]; 8])),
+    );
+    studio.session.tracks.push(Track::new("Track".into(), 0));
+    let clip = studio.insert_clip_at_row(Clip::new(path, 0, 0, 8), 0, 0);
+    studio.edit_clip_effects(clip, EffectEdit::Silence, Some((2, 5)));
+    let mut out = [[0.0; 2]; 8];
+    Mix::new(&studio.session, &studio.audio).render(0, &mut out);
+    assert_eq!(
+        out,
+        [
+            [0.25; 2], [0.25; 2], [0.0; 2], [0.0; 2], [0.0; 2], [0.25; 2], [0.25; 2], [0.25; 2]
+        ]
+    );
+    studio.undo_or_redo(true);
+    Mix::new(&studio.session, &studio.audio).render(0, &mut out);
+    assert_eq!(out, [[0.25; 2]; 8]);
+}
+
+#[test]
+fn generated_silence_reopens_without_a_source_file() -> waverust_audio::Result<()> {
+    let mut studio = Studio::with_preferences(waverust_core::Preferences::default());
+    studio.range = Some((10, 100));
+    studio.generate_silence();
+    let dir = tempfile::tempdir()?;
+    let project = dir.path().join("silence.wave");
+    waverust_storage::save(&project, &studio.session)?;
+    let (session, library) = waverust_storage::open(&project)?;
+    assert_eq!(session.end(), 100);
+    assert!(library.is_empty());
+    assert!(session.tracks[0].clips[0].effects.silent);
+    Ok(())
+}

@@ -53,6 +53,33 @@ fn peak(frames: &[Frame]) -> f32 {
 
 pub type Library = HashMap<PathBuf, Arc<Audio>>;
 
+pub const SPECTRAL_WINDOW: usize = 1024;
+pub const GENERATED_SILENCE: &str = "waverust:silence";
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipEffects {
+    pub gain_db: f32,
+    pub reversed: bool,
+    pub silent: bool,
+    pub logarithmic_fades: bool,
+    pub noise_strength: f32,
+    pub noise_profile: Vec<f32>,
+}
+
+impl ClipEffects {
+    pub fn valid(&self) -> bool {
+        (-60.0..=60.0).contains(&self.gain_db)
+            && (0.0..=1.0).contains(&self.noise_strength)
+            && (self.noise_profile.is_empty()
+                || self.noise_profile.len() == SPECTRAL_WINDOW / 2 + 1)
+            && self
+                .noise_profile
+                .iter()
+                .all(|power| power.is_finite() && *power >= 0.0)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Clip {
     #[serde(default)]
@@ -65,6 +92,8 @@ pub struct Clip {
     pub fade_in: usize,
     #[serde(default)]
     pub fade_out: usize,
+    #[serde(default)]
+    pub effects: ClipEffects,
 }
 
 impl Clip {
@@ -77,6 +106,7 @@ impl Clip {
             length,
             fade_in: 0,
             fade_out: 0,
+            effects: ClipEffects::default(),
         }
     }
 
@@ -94,10 +124,16 @@ impl Clip {
                 id: ClipId::NONE,
                 path: self.path.clone(),
                 start,
-                offset: self.offset + start - self.start,
+                offset: self.offset
+                    + if self.effects.reversed {
+                        self.end() - end
+                    } else {
+                        start - self.start
+                    },
                 length,
                 fade_in: fades.0,
                 fade_out: fades.1,
+                effects: self.effects.clone(),
             }
         })
     }
@@ -128,11 +164,15 @@ impl Clip {
             id: ClipId::NONE,
             path: self.path.clone(),
             start: frame,
-            offset: self.offset + left,
+            offset: self.offset + if self.effects.reversed { 0 } else { left },
             length: right_length,
             fade_in: 0,
             fade_out: self.fade_out.min(right_length),
+            effects: self.effects.clone(),
         };
+        if self.effects.reversed {
+            self.offset += right_length;
+        }
         self.length = left;
         self.fade_in = self.fade_in.min(left);
         self.fade_out = 0;
@@ -153,6 +193,8 @@ pub struct Track {
     pub color: [u8; 3],
     pub waveform: [u8; 3],
     pub gain: f32,
+    #[serde(default)]
+    pub pan: f32,
     pub mute: bool,
     pub solo: bool,
     pub clips: Vec<Clip>,
@@ -183,9 +225,9 @@ impl Track {
                 if overlap == 0 {
                     continue;
                 }
-                if other.start < clip.start {
+                if other.start < clip.start && clip.fade_in == 0 {
                     fade_in = fade_in.max(overlap);
-                } else if other.start > clip.start {
+                } else if other.start > clip.start && clip.fade_out == 0 {
                     fade_out = fade_out.max(overlap);
                 }
             }
@@ -200,6 +242,7 @@ impl Track {
             color: COLORS[index % COLORS.len()],
             waveform: [30, 65, 110],
             gain: 1.0,
+            pan: 0.0,
             mute: false,
             solo: false,
             clips: Vec::new(),
@@ -430,8 +473,10 @@ impl Session {
             && self.pattern.valid(audio)
             && self.tracks.iter().all(|track| {
                 (0.0..=10.0).contains(&track.gain)
+                    && (-1.0..=1.0).contains(&track.pan)
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
+                            && clip.effects.valid()
                             && clip.fade_in <= clip.length
                             && clip.fade_out <= clip.length
                             && clip
@@ -439,9 +484,12 @@ impl Session {
                                 .checked_add(clip.length)
                                 .is_some_and(|end| end <= MAX_FRAMES)
                             && clip.offset.checked_add(clip.length).is_some_and(|end| {
-                                audio
-                                    .get(&clip.path)
-                                    .is_some_and(|file| end <= file.frames.len())
+                                (clip.effects.silent
+                                    && clip.path == std::path::Path::new(GENERATED_SILENCE)
+                                    && end <= MAX_FRAMES)
+                                    || audio
+                                        .get(&clip.path)
+                                        .is_some_and(|file| end <= file.frames.len())
                             })
                     })
             })

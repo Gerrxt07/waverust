@@ -287,6 +287,7 @@ pub struct Preferences {
     pub output_device: Option<String>,
     pub audio_buffer_frames: Option<u32>,
     pub loop_playback: bool,
+    pub master_db: f32,
     #[serde(default)]
     fine_move_shortcuts: bool,
 }
@@ -314,6 +315,7 @@ impl Default for Preferences {
             output_device: None,
             audio_buffer_frames: None,
             loop_playback: false,
+            master_db: 0.0,
             fine_move_shortcuts: true,
         }
     }
