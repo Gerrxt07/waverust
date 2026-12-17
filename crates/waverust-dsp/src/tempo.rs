@@ -11,6 +11,10 @@ pub struct Tempo {
 }
 
 pub fn detect(frames: &[Frame]) -> Option<Tempo> {
+    detect_precise(frames).or_else(|| detect_legacy_pulse(frames))
+}
+
+fn detect_precise(frames: &[Frame]) -> Option<Tempo> {
     let mut previous = 0.0_f32;
     let onset: Vec<_> = frames
         .as_chunks::<HOP>()
@@ -32,20 +36,78 @@ pub fn detect(frames: &[Frame]) -> Option<Tempo> {
     // Long intros, breakdowns, and other sections can obscure a stable pulse
     // elsewhere in the analyzed portion.
     const SECTION: usize = 24 * SAMPLE_RATE as usize / HOP;
-    if onset.len() <= SECTION {
+    (onset.len() > SECTION)
+        .then(|| {
+            onset
+                .chunks(SECTION)
+                .enumerate()
+                .find_map(|(index, section)| {
+                    let mut tempo = detect_period(section)?;
+                    let offset = index * SECTION * HOP;
+                    tempo.first_beat = ((tempo.first_beat + offset) as f64)
+                        .rem_euclid(beat_frames(tempo.bpm))
+                        .round() as usize;
+                    Some(tempo)
+                })
+        })
+        .flatten()
+}
+
+// Keep the first release's 10 ms energy grid as a fallback. Wider windows
+// suppress within-beat variation that can obscure the finer phase fit.
+fn detect_legacy_pulse(frames: &[Frame]) -> Option<Tempo> {
+    const WINDOW: usize = 480;
+    let energy: Vec<_> = frames
+        .as_chunks::<WINDOW>()
+        .0
+        .iter()
+        .take(9_000)
+        .map(|block| {
+            (block
+                .iter()
+                .map(|[left, right]| left * left + right * right)
+                .sum::<f32>()
+                / WINDOW as f32)
+                .sqrt()
+        })
+        .collect();
+    if energy.len() < 400 {
         return None;
     }
-    onset
-        .chunks(SECTION)
-        .enumerate()
-        .find_map(|(index, section)| {
-            let mut tempo = detect_period(section)?;
-            let offset = index * SECTION * HOP;
-            tempo.first_beat = ((tempo.first_beat + offset) as f64)
-                .rem_euclid(beat_frames(tempo.bpm))
-                .round() as usize;
-            Some(tempo)
+    let onset: Vec<_> = energy
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).max(0.0))
+        .collect();
+    let power = onset.iter().map(|value| value * value).sum::<f32>();
+    if power < 0.00001 {
+        return None;
+    }
+    let (lag, strength) = (33..=100)
+        .map(|lag| {
+            let score = onset[lag..]
+                .iter()
+                .zip(&onset)
+                .map(|(a, b)| a * b)
+                .sum::<f32>()
+                / power;
+            (lag, score)
         })
+        .max_by(|a, b| {
+            let weighted =
+                |(lag, score): (usize, f32)| score * (1.0 - (lag as f32 - 48.0).abs() * 0.004);
+            weighted(*a).total_cmp(&weighted(*b))
+        })?;
+    if strength < 0.14 {
+        return None;
+    }
+    let phase = (0..lag).max_by(|&a, &b| {
+        let sum = |phase| onset.iter().skip(phase).step_by(lag).sum::<f32>();
+        sum(a).total_cmp(&sum(b))
+    })?;
+    Some(Tempo {
+        bpm: 6_000.0 / lag as f64,
+        first_beat: ((phase + 1) % lag) * WINDOW,
+    })
 }
 
 fn detect_period(onset: &[f32]) -> Option<Tempo> {
@@ -165,6 +227,21 @@ fn detect_period(onset: &[f32]) -> Option<Tempo> {
 mod tests {
     use super::*;
     use waverust_core::snap;
+
+    #[test]
+    fn recovers_first_release_pulse_with_irregular_fine_transients() {
+        let mut random = 17_u32;
+        let mut frames = vec![[0.0; 2]; SAMPLE_RATE as usize * 16];
+        for (index, window) in frames.as_chunks_mut::<480>().0.iter_mut().enumerate() {
+            random = random.wrapping_mul(1664525).wrapping_add(1013904223);
+            let pulse = if index % 50 == 10 { 0.8 } else { 0.4 };
+            let start = ((random >> 24) as usize % 4) * HOP;
+            window[start..start + HOP].fill([pulse; 2]);
+        }
+        assert!(detect_precise(&frames).is_none());
+        let tempo = detect(&frames).expect("coarse pulse recognized by the first release");
+        assert!((tempo.bpm - 120.0).abs() < 0.1, "{tempo:?}");
+    }
 
     #[test]
     fn locates_offset_beat() {
