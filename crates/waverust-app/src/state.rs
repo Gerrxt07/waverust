@@ -56,7 +56,7 @@ pub struct Studio {
     pub dirty: bool,
     pub drag_free: bool,
     pub track_drag: Option<TrackId>,
-    pub fade_drag: Option<(ClipId, FadeSide)>,
+    pub fade_drag: Option<(ClipId, FadeSide, isize)>,
     pub drop_cancelled: bool,
     pub range: Option<(usize, usize)>,
     pub range_start: Option<usize>,

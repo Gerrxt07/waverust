@@ -395,6 +395,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
 // The producer owns the mix and all render state. Device callbacks only consume frames.
 struct Render {
     mix: Mix,
+    dynamics: crate::dynamics::MasterDynamics,
     frame: usize,
     looped: bool,
     updates: mpsc::Receiver<Mix>,
@@ -411,6 +412,7 @@ struct Render {
 impl Render {
     fn new(mix: Mix, start: usize, looped: bool, updates: mpsc::Receiver<Mix>, rate: u32) -> Self {
         Self {
+            dynamics: crate::dynamics::MasterDynamics::new(mix.dynamics),
             mix,
             frame: start,
             looped,
@@ -446,6 +448,7 @@ impl Render {
                 return None;
             }
             if let Some(previous) = previous {
+                self.dynamics.set_settings(self.mix.dynamics);
                 let ramp = self.valid.min(SAMPLE_RATE as usize / 200);
                 let mut old = [[0.0; 2]; BLOCK];
                 if previous
@@ -462,6 +465,7 @@ impl Render {
                     });
                 }
             }
+            self.dynamics.process(&mut self.block[..self.valid]);
             self.frame += self.valid;
             self.offset = 0;
         }

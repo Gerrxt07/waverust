@@ -10,6 +10,7 @@ pub enum Gesture {
     ClipEq(ClipId, usize),
     Tempo,
     Master,
+    MasterDynamics,
 }
 
 pub struct EditSnapshot {

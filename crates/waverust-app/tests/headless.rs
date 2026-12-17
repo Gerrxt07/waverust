@@ -131,6 +131,16 @@ fn beat_and_clip_edge_snapping_and_free_moves_are_independent() {
     let beat = studio.plan_clip_move(moving, 0, 23_700, Some(600), false);
     assert_eq!(beat.guide, Some(24_000));
     assert_eq!(beat.frames, 24_000);
+    studio.preferences.snap_to_bar = true;
+    studio.session.anchor = 2_000;
+    studio.session.bpm = 120.0;
+    assert_eq!(studio.snap(25_990), 2_000);
+    assert_eq!(studio.snap(97_950), 98_000);
+    studio.preferences.snap_to_beat = false;
+    assert_eq!(studio.snap(97_950), 97_950);
+    studio.preferences.snap_to_clip_edges = true;
+    let clip_only = studio.plan_clip_move(moving, 0, 19_900, Some(250), false);
+    assert_eq!(clip_only.guide, Some(20_000));
     studio.preferences.snap = false;
     let unsnapped = studio.plan_clip_move(moving, 0, 19_900, Some(250), false);
     assert_eq!(unsnapped.frames, 19_900);

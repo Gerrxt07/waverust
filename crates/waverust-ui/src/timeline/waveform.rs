@@ -307,6 +307,36 @@ pub fn paint_clip(
     );
 }
 
+pub fn fade_handles(
+    body_top: f32,
+    axis: TimelineAxis,
+    start: usize,
+    length: usize,
+    fade_in: usize,
+    fade_out: usize,
+) -> [egui::Pos2; 2] {
+    let end = start + length;
+    let left = axis.x(start as f64);
+    let right = axis.x(end as f64);
+    let inset = 3.0_f32.min((right - left) / 3.0);
+    let x_in = if fade_in == 0 {
+        left + inset
+    } else {
+        axis.x((start + fade_in) as f64)
+    };
+    let x_out = if fade_out == 0 {
+        right - inset
+    } else {
+        axis.x((end - fade_out) as f64)
+    };
+    let out_y = if (x_in - x_out).abs() <= 7.0 {
+        body_top + 11.0
+    } else {
+        body_top + 2.0
+    };
+    [pos2(x_in, body_top + 2.0), pos2(x_out, out_y)]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_fades(
     painter: &egui::Painter,
@@ -350,18 +380,7 @@ fn paint_fades(
                 [pos2(left, bottom), pos2(end, top)],
                 Stroke::new(1.5_f32, line_color),
             );
-            paint.rect_filled(
-                Rect::from_center_size(pos2(end, top), vec2(5.0, 5.0)),
-                1,
-                line_color,
-            );
         }
-    } else {
-        paint.rect_filled(
-            Rect::from_center_size(pos2(body.left() + 3.0, top), vec2(5.0, 5.0)),
-            1,
-            line_color.gamma_multiply(0.55),
-        );
     }
 
     if fade_out > 0 {
@@ -379,17 +398,20 @@ fn paint_fades(
                 [pos2(fade_start, top), pos2(right, bottom)],
                 Stroke::new(1.5_f32, line_color),
             );
+        }
+    }
+    let handles = fade_handles(body.top(), axis, start, length, fade_in, fade_out);
+    for (point, length) in handles.into_iter().zip([fade_in, fade_out]) {
+        if body.contains(point) {
             paint.rect_filled(
-                Rect::from_center_size(pos2(fade_start, top), vec2(5.0, 5.0)),
+                Rect::from_center_size(point, vec2(5.0, 5.0)),
                 1,
-                line_color,
+                if length > 0 {
+                    line_color
+                } else {
+                    line_color.gamma_multiply(0.55)
+                },
             );
         }
-    } else {
-        paint.rect_filled(
-            Rect::from_center_size(pos2(body.right() - 3.0, top), vec2(5.0, 5.0)),
-            1,
-            line_color.gamma_multiply(0.55),
-        );
     }
 }

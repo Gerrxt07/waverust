@@ -14,6 +14,16 @@ pub enum EffectEdit {
 }
 
 impl Studio {
+    pub fn edit_dynamics(&mut self, settings: waverust_core::model::Dynamics, drag: bool) {
+        if self.pending.is_none() && settings.valid() && settings != self.session.dynamics {
+            self.store_grouped_undo(
+                drag.then_some(waverust_core::history::Gesture::MasterDynamics),
+            );
+            self.session.dynamics = settings;
+            self.refresh_playing_mix();
+        }
+    }
+
     pub fn edit_clip_effects(
         &mut self,
         id: ClipId,

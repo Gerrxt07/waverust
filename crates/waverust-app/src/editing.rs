@@ -80,7 +80,12 @@ impl Studio {
 
     pub fn snap(&self, frame: usize) -> usize {
         if self.preferences.snap && self.preferences.snap_to_beat {
-            tempo::snap(frame, self.session.bpm, self.session.anchor)
+            let grid_bpm = if self.preferences.snap_to_bar {
+                self.session.bpm / 4.0
+            } else {
+                self.session.bpm
+            };
+            tempo::snap(frame, grid_bpm, self.session.anchor)
         } else {
             frame
         }

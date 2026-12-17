@@ -15,6 +15,7 @@ pub struct Mix {
     voices: Vec<Voice>,
     spectral: Option<waverust_dsp::spectral::Spectral>,
     pub end: usize,
+    pub dynamics: waverust_core::model::Dynamics,
 }
 
 impl Mix {
@@ -63,6 +64,7 @@ impl Mix {
             voices,
             spectral,
             end: session.end(),
+            dynamics: session.dynamics,
         }
     }
 
@@ -77,6 +79,7 @@ impl Mix {
         if self.render_unclamped(start, output).is_err() {
             output.fill([0.0; 2]);
         }
+        crate::dynamics::MasterDynamics::new(self.dynamics).process(output);
         for frame in output {
             *frame = frame.map(|sample| sample.clamp(-1.0, 1.0));
         }

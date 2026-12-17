@@ -7,7 +7,7 @@ use crate::{
     theme::{Palette, RULER_H, TRACK_HEADER_W, TRACK_ROW_H, animate, color},
     timeline::{
         grid::{TimelineAxis, paint_lane_grid, paint_timeline_grid, time},
-        waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, paint_clip},
+        waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, fade_handles, paint_clip},
     },
     widgets::mini_badge,
 };
@@ -24,15 +24,32 @@ const RULER: f32 = RULER_H;
 const FADE_ZONE: f32 = 12.0;
 const ADD_BTN_H: f32 = 26.0;
 
-fn fade_zone(shown: Rect, pos: egui::Pos2) -> Option<FadeSide> {
+fn fade_zone(
+    shown: Rect,
+    bounds: Rect,
+    handles: [egui::Pos2; 2],
+    pos: egui::Pos2,
+) -> Option<FadeSide> {
     let body_top = shown.top() + CLIP_HEADER_HEIGHT.min(shown.height());
     if shown.height() <= CLIP_HEADER_HEIGHT + 6.0 || pos.y < body_top {
         return None;
     }
-    let zone = FADE_ZONE.min(shown.width() / 3.0);
-    if pos.x <= shown.left() + zone {
+    let nearest = handles
+        .into_iter()
+        .zip([FadeSide::In, FadeSide::Out])
+        .filter(|(point, _)| {
+            shown.contains(*point)
+                && (point.x - pos.x).abs() <= 7.0
+                && (point.y - pos.y).abs() <= 7.0
+        })
+        .min_by(|(a, _), (b, _)| a.distance_sq(pos).total_cmp(&b.distance_sq(pos)));
+    if let Some((_, side)) = nearest {
+        return Some(side);
+    }
+    let zone = FADE_ZONE.min(bounds.width() / 3.0);
+    if pos.x <= bounds.left() + zone {
         Some(FadeSide::In)
-    } else if pos.x >= shown.right() - zone {
+    } else if pos.x >= bounds.right() - zone {
         Some(FadeSide::Out)
     } else {
         None
@@ -735,6 +752,7 @@ pub fn arrangement(
                     if studio.range_tool {
                         continue;
                     }
+                    let handles = fade_handles(shown.top() + CLIP_HEADER_HEIGHT, axis, clip.start, clip.length, fade_in, fade_out);
                     let response = ui.interact(
                         shown,
                         ui.id().with(("clip", clip.id)),
@@ -746,7 +764,7 @@ pub fn arrangement(
                     if response.hovered()
                         && let Some(hover) = response.hover_pos()
                     {
-                        if fade_zone(shown, hover).is_some() {
+                        if fade_zone(shown, bounds, handles, hover).is_some() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                         } else if prefs_drag_drop {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -766,14 +784,19 @@ pub fn arrangement(
                         && studio.fade_drag.is_none()
                         && let Some(press) = ui.input(|i| i.pointer.press_origin())
                     {
-                        if let Some(side) = fade_zone(shown, press) {
+                        if let Some(side) = fade_zone(shown, bounds, handles, press) {
                             if studio.selected != Some(clip.id)
                                 && !studio.group.contains(&clip.id)
                             {
                                 studio.pick_clips(row, Some(clip.id), false);
                             }
                             studio.store_undo();
-                            studio.fade_drag = Some((clip.id, side));
+                            let offset = match side {
+                                FadeSide::In if fade_in > 0 => (clip.start + fade_in) as isize - frame_for_x(press.x) as isize,
+                                FadeSide::Out if fade_out > 0 => (clip.end() - fade_out) as isize - frame_for_x(press.x) as isize,
+                                _ => 0,
+                            };
+                            studio.fade_drag = Some((clip.id, side, offset));
                         } else if prefs_drag_drop {
                             clip_press = Some(ClipDrag {
                                 anchor: clip.id,
@@ -913,12 +936,12 @@ pub fn arrangement(
             let free = alt || studio.drag_free;
 
             // Fade handle dragging updates the clip's fade in/out directly.
-            if let Some((id, side)) = studio.fade_drag
+            if let Some((id, side, offset)) = studio.fade_drag
                 && let Some(p) = pointer
                 && primary_down
                 && let Some(clip) = studio.clip(id)
             {
-                let frame = frame_for_x(p.x);
+                let frame = frame_for_x(p.x).saturating_add_signed(offset);
                 let length = match side {
                     FadeSide::In => frame.saturating_sub(clip.start),
                     FadeSide::Out => clip.end().saturating_sub(frame),
@@ -1522,6 +1545,15 @@ mod tests {
         let end = pos2(HEADER + 100.0, ROW0_Y);
         drag(&ctx, &mut studio, start, end);
         assert_eq!(studio.session.tracks[0].clips[0].fade_in, 50_000);
+        let handle_y = RULER + 4.0 + CLIP_HEADER_HEIGHT + 2.0;
+        drag(
+            &ctx,
+            &mut studio,
+            pos2(HEADER + 100.0, handle_y),
+            pos2(HEADER + 120.0, handle_y),
+        );
+        assert_eq!(studio.session.tracks[0].clips[0].fade_in, 60_000);
+        assert_eq!(studio.session.tracks[0].clips[0].start, 0);
     }
 
     #[test]

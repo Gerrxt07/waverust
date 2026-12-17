@@ -1,4 +1,4 @@
-use crate::theme::{CONTROL_H, Palette, RADIUS, RADIUS_SM};
+use crate::theme::{Palette, RADIUS, RADIUS_SM};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, Response, RichText, Sense,
     Stroke, Ui, vec2,
@@ -134,39 +134,6 @@ pub fn segmented_pair(
             }
         });
     toggled
-}
-
-/// Compact pill toggle with accent outline and subtle accent fill when active.
-pub fn pill_toggle(
-    ui: &mut Ui,
-    palette: &Palette,
-    label: &str,
-    active: bool,
-    hint: &str,
-) -> Response {
-    let fill = if active {
-        palette.panel.lerp_to_gamma(palette.accent, 0.24)
-    } else {
-        palette.button
-    };
-    let stroke = if active {
-        Stroke::new(1.0_f32, palette.accent)
-    } else {
-        Stroke::new(1.0_f32, palette.hairline)
-    };
-    let text_color = if active { palette.text } else { palette.muted };
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(10.0, 4.0);
-        ui.add(
-            egui::Button::new(RichText::new(label).color(text_color).size(12.0))
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(4))
-                .min_size(vec2(0.0, CONTROL_H)),
-        )
-    })
-    .inner
-    .on_hover_text(hint)
 }
 
 /// Compact square DAW badge toggle (used for track Mute / Solo indicators).

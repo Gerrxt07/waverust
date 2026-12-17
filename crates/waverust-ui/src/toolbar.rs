@@ -1,7 +1,7 @@
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{TransportIcon, capsule_divider, field, pill_toggle, readout, transport_button},
+    widgets::{TransportIcon, capsule_divider, field, readout, transport_button},
 };
 use eframe::egui::{
     self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
@@ -105,8 +105,15 @@ pub fn command_bars(
                         &[Action::ClearRange, Action::Crop, Action::RippleDelete],
                     ),
                     ("View", &[Action::ZoomIn, Action::ZoomOut, Action::ZoomFit]),
-                    ("Transport", &[Action::Play, Action::Stop]),
-                    ("Tracks", &[Action::AddTrack, Action::RemoveTrack]),
+                    (
+                        "Tracks",
+                        &[
+                            Action::AddTrack,
+                            Action::RemoveTrack,
+                            Action::Play,
+                            Action::Stop,
+                        ],
+                    ),
                     (
                         "Tools",
                         &[
@@ -134,6 +141,12 @@ pub fn command_bars(
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for &action in actions {
                                 menu_choice(ui, studio, palette, action, command);
+                            }
+                            if label == "Tracks" {
+                                ui.separator();
+                                track_options(ui, studio);
+                            } else if label == "Tools" {
+                                clip_effects_menu(ui, studio);
                             }
                         });
                     }
@@ -205,18 +218,32 @@ pub fn command_bars(
                 } else {
                     TransportIcon::Play
                 };
-                if transport_button(ui, palette, play_tool, running, if running { "Pause" } else { "Play" })
-                    .clicked()
+                if transport_button(
+                    ui,
+                    palette,
+                    play_tool,
+                    running,
+                    if running { "Pause" } else { "Play" },
+                )
+                .clicked()
                 {
                     *command = Some(Action::Play);
                 }
                 ui.add_space(16.0);
                 let ticks = ((studio.cursor as f64 - studio.session.anchor as f64)
-                    / waverust_core::beat_frames(studio.session.bpm) * 960.0).floor() as i64;
+                    / waverust_core::beat_frames(studio.session.bpm)
+                    * 960.0)
+                    .floor() as i64;
                 let beat = ticks.div_euclid(960);
-                let position = format!("{:>3}. {}. {}. {:03}", beat.div_euclid(4) + 1,
-                    beat.rem_euclid(4) + 1, ticks.rem_euclid(960) / 240 + 1, ticks.rem_euclid(240));
-                readout(ui, palette, &position, 128.0, palette.text).on_hover_text("Bar, beat, sixteenth and tick");
+                let position = format!(
+                    "{:>3}. {}. {}. {:03}",
+                    beat.div_euclid(4) + 1,
+                    beat.rem_euclid(4) + 1,
+                    ticks.rem_euclid(960) / 240 + 1,
+                    ticks.rem_euclid(240)
+                );
+                readout(ui, palette, &position, 128.0, palette.text)
+                    .on_hover_text("Bar, beat, sixteenth and tick");
                 readout(ui, palette, &time(studio.cursor), 92.0, palette.muted);
 
                 ui.add_space(16.0);
@@ -233,79 +260,146 @@ pub fn command_bars(
                         )
                         .on_hover_text("Project tempo · click to enter an exact BPM");
                     if response.changed() {
-                        studio.store_grouped_undo((response.dragged() || response.drag_stopped()).then_some(waverust_core::history::Gesture::Tempo));
+                        studio.store_grouped_undo(
+                            (response.dragged() || response.drag_stopped())
+                                .then_some(waverust_core::history::Gesture::Tempo),
+                        );
                         studio.session.bpm = bpm;
                     }
                     response.changed()
                 });
-
-                ui.add_space(8.0);
-                if ui
-                    .add_enabled(
-                        studio.session.end() > 0 && studio.pending.is_none(),
-                        egui::Button::new(RichText::new("Detect tempo").size(12.0))
-                            .fill(palette.elevated)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(5))
-                            .min_size(vec2(0.0, 26.0)),
-                    )
-                    .on_hover_text("Detect the project tempo from the selected or first clip")
-                    .clicked()
-                {
-                    *command = Some(Action::Analyze);
-                }
-
-                ui.add_space(4.0);
-                if pill_toggle(
-                    ui,
-                    palette,
-                    "Snap",
-                    studio.preferences.snap,
-                    "Snap moves to beat and clip edges. Hold Option (macOS) or Alt (Windows) to move freely.",
-                )
-                .clicked()
-                {
-                    *command = Some(Action::Snap);
-                }
-            let effect_clip = studio.selected.or_else(|| {
-                let (from, to) = studio.range?;
-                let track = studio
-                    .session
-                    .tracks
-                    .iter()
-                    .find(|track| Some(track.id) == studio.track)?;
-                track
-                    .clips
-                    .iter()
-                    .find(|clip| clip.start < to && clip.end() > from)
-                    .map(|clip| clip.id)
-            });
-            ui.add_enabled_ui(
-                (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
-                |ui| {
-                    ui.menu_button("Clip effects", |ui| {
-                        if studio.range.is_some() {
-                            if ui.button("Fade in selection").clicked() {
-                                studio.fade_selection(waverust_app::FadeSide::In);
-                                ui.close();
-                            }
-                            if ui.button("Fade out selection").clicked() {
-                                studio.fade_selection(waverust_app::FadeSide::Out);
-                                ui.close();
-                            }
-                            ui.separator();
-                        }
-                        if let Some(id) = effect_clip {
-                            crate::effects::menu(ui, studio, id);
-                        }
-                        if studio.range.is_some() && ui.button("Insert silent clip").clicked() {
-                            studio.generate_silence();
-                        }
-                    });
-                },
-            );
             });
         });
+}
+
+fn track_options(ui: &mut Ui, studio: &mut Studio) {
+    if ui
+        .checkbox(&mut studio.preferences.snap, "Enable snapping")
+        .changed()
+    {
+        studio.persist_preferences();
+    }
+    let (grid, bars) = (
+        studio.preferences.snap_to_beat,
+        studio.preferences.snap_to_bar,
+    );
+    let grid_label = if !grid {
+        "Off"
+    } else if bars {
+        "Bars"
+    } else {
+        "Beats"
+    };
+    ui.menu_button(format!("Snap to grid · {grid_label}"), |ui| {
+        for (label, enabled, bars_only) in [
+            ("Off", false, false),
+            ("Beats", true, false),
+            ("Bars", true, true),
+        ] {
+            if ui.selectable_label(label == grid_label, label).clicked() {
+                studio.preferences.snap_to_beat = enabled;
+                studio.preferences.snap_to_bar = bars_only;
+                studio.preferences.snap |= enabled;
+                studio.persist_preferences();
+                ui.close();
+            }
+        }
+    });
+    let enabled = studio.preferences.snap_to_clip_edges;
+    ui.menu_button(
+        format!(
+            "Snap to clip edges · {}",
+            if enabled { "On" } else { "Off" }
+        ),
+        |ui| {
+            for value in [false, true] {
+                if ui
+                    .selectable_label(value == enabled, if value { "On" } else { "Off" })
+                    .clicked()
+                {
+                    studio.preferences.snap_to_clip_edges = value;
+                    studio.preferences.snap |= value;
+                    studio.persist_preferences();
+                    ui.close();
+                }
+            }
+        },
+    );
+    ui.add_enabled_ui(studio.pending.is_none(), |ui| {
+        ui.menu_button("Master dynamics", |ui| master_dynamics(ui, studio));
+    });
+}
+
+fn master_dynamics(ui: &mut Ui, studio: &mut Studio) {
+    let mut settings = studio.session.dynamics;
+    ui.checkbox(&mut settings.compressor, "Compressor");
+    let mut drag = false;
+    ui.add_enabled_ui(settings.compressor, |ui| {
+        let threshold = ui.add(
+            egui::Slider::new(&mut settings.threshold_db, -60.0..=0.0)
+                .text("Threshold")
+                .suffix(" dBFS"),
+        );
+        let ratio = ui.add(
+            egui::Slider::new(&mut settings.ratio, 1.0..=20.0)
+                .text("Ratio")
+                .suffix(":1"),
+        );
+        drag |= threshold.dragged()
+            || threshold.drag_stopped()
+            || ratio.dragged()
+            || ratio.drag_stopped();
+    });
+    ui.separator();
+    ui.checkbox(&mut settings.limiter, "Limiter");
+    let ceiling = ui.add_enabled(
+        settings.limiter,
+        egui::Slider::new(&mut settings.ceiling_db, -12.0..=0.0)
+            .text("Ceiling")
+            .suffix(" dBFS"),
+    );
+    drag |= ceiling.dragged() || ceiling.drag_stopped();
+    studio.edit_dynamics(settings, drag);
+}
+
+fn clip_effects_menu(ui: &mut Ui, studio: &mut Studio) {
+    let effect_clip = studio.selected.or_else(|| {
+        let (from, to) = studio.range?;
+        let track = studio
+            .session
+            .tracks
+            .iter()
+            .find(|track| Some(track.id) == studio.track)?;
+        track
+            .clips
+            .iter()
+            .find(|clip| clip.start < to && clip.end() > from)
+            .map(|clip| clip.id)
+    });
+    ui.add_enabled_ui(
+        (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
+        |ui| {
+            ui.menu_button("Clip effects", |ui| {
+                if studio.range.is_some() {
+                    if ui.button("Fade in selection").clicked() {
+                        studio.fade_selection(waverust_app::FadeSide::In);
+                        ui.close();
+                    }
+                    if ui.button("Fade out selection").clicked() {
+                        studio.fade_selection(waverust_app::FadeSide::Out);
+                        ui.close();
+                    }
+                    ui.separator();
+                }
+                if let Some(id) = effect_clip {
+                    crate::effects::menu(ui, studio, id);
+                }
+                if studio.range.is_some() && ui.button("Insert silent clip").clicked() {
+                    studio.generate_silence();
+                }
+            });
+        },
+    );
 }
 
 pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {

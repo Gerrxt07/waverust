@@ -9,7 +9,7 @@ The top menu organizes project, editing, transport, track and analysis commands.
 ## Make a remix
 
 1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
-2. Drag clips across tracks or along the timeline. **Snap to beat** aligns the clip start with the detected grid. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
+2. Drag clips across tracks or along the timeline. **Tracks → Snap to grid** aligns the clip start with beats or bars. **Tracks → Snap to clip edges** independently snaps to neighboring clips or the playhead. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
 3. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
 4. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
 
@@ -57,7 +57,15 @@ The device timing estimate excludes the mixer queue and is not end-to-end latenc
 The **Master** slider in **Settings → Audio output** applies to monitoring.
 WAV export uses track and clip settings.
 
-Select a clip and open **Clip effects** for gain, reverse, silence, fade curve,
+Under **Tracks → Master dynamics**, enable the compressor to reduce loud passages
+and the limiter to cap peaks on the combined mix. Adjust the compressor threshold
+and ratio and the limiter ceiling. Both apply in playback and WAV export and are
+saved with the project. The limiter controls sample peaks.
+
+In **Move** mode, drag a top corner to create a clip fade. Grab the square at
+the top of the fade line to change its length later.
+
+Select a clip and open **Tools → Clip effects** for gain, reverse, silence, fade curve,
 spectral noise reduction, and a three-band EQ. The EQ controls low, mid and high
 bands with transitions near 250 Hz and 2.5 kHz. Clips keep their original audio. Undo restores
 the previous project settings. With a time range selected, peak normalization,
@@ -75,7 +83,7 @@ cargo bench -p waverust-dsp --bench tempo --locked
 
 ## Stretch, pitch and crossfade
 
-Select a clip and open **Clip effects → Stretch and pitch**. Set length as a
+Select a clip and open **Tools → Clip effects → Stretch and pitch**. Set length as a
 percentage of the current clip and pitch in semitones. For example, to fit
 138 BPM into a 142 BPM grid, set length to approximately 97.18% and pitch to 0.
 Choose **Render to new WAV…** and save to a new filename. WaveRust replaces the
@@ -84,12 +92,12 @@ Undo restores the original clip. The project references the rendered WAV when
 saved, so keep that file with your other sources.
 
 To fade a time selection, use **Select** to mark audio on a track. Then choose
-**Clip effects → Fade in selection** or **Fade out selection**. A single
+**Tools → Clip effects → Fade in selection** or **Fade out selection**. A single
 linear fade spans the whole selection, even across clips or gaps. Undo
 restores the previous mix.
 
 To crossfade across tracks, overlap the outgoing clip's end with the incoming
-clip's start. Shift-select both and use **Clip effects → Crossfade**.
+clip's start. Shift-select both and use **Tools → Clip effects → Crossfade**.
 WaveRust sets both fade handles to the overlap length. Adjust the handles to
 fine-tune the transition.
 

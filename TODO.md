@@ -46,7 +46,7 @@
 - [x] Remove the separate Beat Maker mode and its UI.
 - [x] Keep the audio timeline as the main editing workspace.
 - [x] Preserve compatibility with previously saved Beat Maker projects and placed audio clips.
-- [x] Add adjustable clip snapping.
+- [x] Add independent track-menu controls for grid (beats or bars) and clip-edge snapping.
 - [x] Allow users to configure beat snapping, clip-edge snapping and automatic overlaps independently.
 - [x] Allow Option on macOS and Alt on Windows to temporarily bypass snapping.
 - [x] Preserve intentional overlaps after the modifier is released.
@@ -67,7 +67,7 @@
 - [x] Keep import and export available through appropriate menus.
 - [x] Persist snapping, overlap, drag-and-drop, cancellation, track-reorder and animation preferences.
 - [x] Add optional automatic crossfades for overlapping clips.
-- [x] Add adjustable fade handles directly to clips.
+- [x] Add adjustable fade handles directly to clips, including at the existing fade endpoint.
 - [x] Crossfade a selected clip pair across tracks.
 
 ## 4. Audio recording
@@ -233,6 +233,6 @@ See [evaluation notes](docs/optional-dsp-evaluation.md).
 - [x] Render pitch shifting without changing duration.
 - [x] Add a spectrogram view.
 - [x] Add a three-band clip equalizer.
-- [x] Evaluate compressor effects.
+- [x] Add a master compressor and sample-peak limiter for playback and WAV export.
 - [x] Evaluate loudness normalization based on LUFS.
 - [x] Evaluate GPU-accelerated waveform rendering if required.

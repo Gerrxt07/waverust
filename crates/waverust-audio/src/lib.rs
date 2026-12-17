@@ -1,3 +1,4 @@
+pub mod dynamics;
 mod eq;
 pub mod input;
 pub mod mix;

@@ -147,32 +147,11 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
 
                     palette.card_frame().show(ui, |ui| {
                         ui.label(
-                            RichText::new("Snapping & overlaps")
+                            RichText::new("Overlaps")
                                 .strong()
                                 .size(13.0),
                         );
                         ui.add_space(4.0);
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.snap,
-                            "Enable snapping",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.snap_to_beat,
-                            "Snap to beat grid",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.snap_to_clip_edges,
-                            "Snap to clip edges and playhead",
-                        )
-                        .changed();
                         changed |= checkbox(
                             ui,
                             &palette,

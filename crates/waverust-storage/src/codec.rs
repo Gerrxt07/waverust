@@ -462,18 +462,22 @@ pub fn prepare_wav(
         let mut converter = (options.sample_rate != SAMPLE_RATE)
             .then(|| Converter::new(SAMPLE_RATE, options.sample_rate, ResamplingQuality::High))
             .transpose()?;
+        let mut dynamics = waverust_audio::dynamics::MasterDynamics::new(mix.dynamics);
         let mut written = 0;
         let mut random = 0x94d049bb_u32;
         let mut unit = || {
             random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (random >> 8) as f32 / 16_777_216.0
         };
-        let mut write_frames = |data: &[[f32; 2]]| -> Result<()> {
-            for frame in data.iter().take(target - written) {
+        let mut write_frames = |data: &[[f32; 2]],
+                                dynamics: &waverust_audio::dynamics::MasterDynamics|
+         -> Result<()> {
+            for &frame in data.iter().take(target - written) {
+                let frame = dynamics.protect_resampled_frame(frame);
                 let samples = if options.mono {
                     [(frame[0] + frame[1]) * 0.5, 0.0]
                 } else {
-                    *frame
+                    frame
                 };
                 for &sample in &samples[..usize::from(channels)] {
                     peak = peak.max(sample.abs());
@@ -501,23 +505,24 @@ pub fn prepare_wav(
             progress(start - range.start, frames)?;
             let count = (range.end - start).min(BLOCK);
             mix.render_unclamped(start, &mut block[..count])?;
+            dynamics.process(&mut block[..count]);
             if let Some(converter) = &mut converter {
                 for &frame in &block[..count] {
                     converter.push(frame, &mut converted)?;
                 }
-                write_frames(&converted)?;
+                write_frames(&converted, &dynamics)?;
                 converted.clear();
             } else {
-                write_frames(&block[..count])?;
+                write_frames(&block[..count], &dynamics)?;
             }
         }
         if let Some(converter) = &mut converter {
             // A padded block emits the tail delayed by the interpolation window.
             converter.flush(&mut converted)?;
-            write_frames(&converted)?;
+            write_frames(&converted, &dynamics)?;
             converted.clear();
             converter.flush(&mut converted)?;
-            write_frames(&converted)?;
+            write_frames(&converted, &dynamics)?;
         }
         writer.finalize()?;
     }
@@ -528,6 +533,41 @@ pub fn prepare_wav(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_limiter_protects_overlapping_clips_in_resampled_export() -> Result<()> {
+        use std::{path::PathBuf, sync::Arc};
+        use waverust_core::{Clip, Library, Session, Track};
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Limited.wav");
+        let source = PathBuf::from("stereo.wav");
+        let audio = Library::from([(
+            source.clone(),
+            Arc::new(Audio::new(vec![[0.8, -0.4]; 4096])),
+        )]);
+        let mut track = Track::new("Track".into(), 0);
+        track.clips.push(Clip::new(source, 0, 0, 4096));
+        let mut session = Session::with_tracks(vec![track.clone(), track]);
+        let opts = WavOptions {
+            sample_rate: 96_000,
+            encoding: WavEncoding::Float32,
+            ..WavOptions::default()
+        };
+        let raw = Mix::new(&session, &audio);
+        let peak = prepare_wav(&path, &raw, 0..raw.end, opts, |_, _| Ok(()))?.peak;
+        assert!(peak > 1.0);
+
+        session.dynamics.limiter = true;
+        let mix = Mix::new(&session, &audio);
+        let peak = export_wav(&path, &mix, 0..mix.end, opts, |_, _| Ok(()))?;
+        let ceiling = 10.0_f32.powf(-1.0 / 20.0);
+        assert!((peak - ceiling).abs() < 0.0001);
+        let output = decode(&path, MAX_FRAMES)?;
+        let frame = output.read_range(512..513)?[0];
+        assert!((frame[0] - ceiling).abs() < 0.002);
+        assert!((frame[1] / frame[0] + 0.5).abs() < 0.0001);
+        Ok(())
+    }
 
     #[test]
     fn rejects_oversized_riff_before_starting_export() -> Result<()> {

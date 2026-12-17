@@ -422,6 +422,37 @@ impl Track {
     }
 }
 
+/// Master effects applied after all tracks are summed.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dynamics {
+    pub compressor: bool,
+    pub threshold_db: f32,
+    pub ratio: f32,
+    pub limiter: bool,
+    pub ceiling_db: f32,
+}
+
+impl Default for Dynamics {
+    fn default() -> Self {
+        Self {
+            compressor: false,
+            threshold_db: -12.0,
+            ratio: 3.0,
+            limiter: false,
+            ceiling_db: -1.0,
+        }
+    }
+}
+
+impl Dynamics {
+    pub fn valid(self) -> bool {
+        (-60.0..=0.0).contains(&self.threshold_db)
+            && (1.0..=20.0).contains(&self.ratio)
+            && (-12.0..=0.0).contains(&self.ceiling_db)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub bpm: f64,
@@ -429,6 +460,8 @@ pub struct Session {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub pattern: Pattern,
+    #[serde(default)]
+    pub dynamics: Dynamics,
     #[serde(skip, default = "default_next_id")]
     next_track_id: u64,
     #[serde(skip, default = "default_next_id")]
@@ -446,6 +479,7 @@ impl Default for Session {
             anchor: 0,
             tracks: Vec::new(),
             pattern: Pattern::default(),
+            dynamics: Dynamics::default(),
             next_track_id: 1,
             next_clip_id: 1,
         }
@@ -641,6 +675,7 @@ impl Session {
 
     pub fn validate_layout(&self) -> bool {
         (MIN_BPM..=MAX_BPM).contains(&self.bpm)
+            && self.dynamics.valid()
             && self.anchor <= MAX_FRAMES
             && self.tracks.iter().all(|track| {
                 (0.0..=10.0).contains(&track.gain)
