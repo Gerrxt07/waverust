@@ -26,6 +26,7 @@ pub enum Action {
     Undo,
     Redo,
     Analyze,
+    Spectrogram,
     SetBeat,
     Snap,
     Settings,
@@ -44,7 +45,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 39] = [
         Self::Import,
         Self::Open,
         Self::OpenRelink,
@@ -68,6 +69,7 @@ impl Action {
         Self::Undo,
         Self::Redo,
         Self::Analyze,
+        Self::Spectrogram,
         Self::SetBeat,
         Self::Snap,
         Self::Settings,
@@ -109,6 +111,7 @@ impl Action {
             Self::Duplicate => "Duplicate clip",
             Self::Undo => "Undo",
             Self::Redo => "Redo",
+            Self::Spectrogram => "Source spectrogram",
             Self::Analyze => "Detect tempo",
             Self::SetBeat => "Set beat at playhead",
             Self::Snap => "Toggle snapping",

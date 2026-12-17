@@ -226,9 +226,11 @@
 
 ## 12. Future optional features
 
-- [ ] Evaluate time stretching without changing pitch.
-- [ ] Evaluate pitch shifting without changing duration.
-- [ ] Add a spectrogram view.
-- [ ] Evaluate equalizer and compressor effects.
-- [ ] Evaluate loudness normalization based on LUFS.
-- [ ] Evaluate GPU-accelerated waveform rendering if required.
+See [evaluation notes](docs/optional-dsp-evaluation.md).
+
+- [x] Evaluate time stretching without changing pitch.
+- [x] Evaluate pitch shifting without changing duration.
+- [x] Add a spectrogram view.
+- [x] Evaluate equalizer and compressor effects.
+- [x] Evaluate loudness normalization based on LUFS.
+- [x] Evaluate GPU-accelerated waveform rendering if required.

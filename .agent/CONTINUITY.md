@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T16:45:23+01:00 [CODE] Built WaveRust 0.3.3 with grouped, configurable edit history (50 tests). Follow-up adds the RustFFT source spectrogram and evaluates optional DSP features (52 tests). Direct recording undo still depends on section 4.
 - 2026-12-17T16:14:40+01:00 [USER] Retain the 30-minute arrangement and 60-minute source-audio limits.
 - 2026-12-17T16:14:40+01:00 [CODE] Stream imported audio to temporary disk blocks with a configurable RAM cache. RustFFT was already active. Point 7 benchmarks skipped by request. 48 tests passed; macOS startup and Windows build verified.
 - 2026-12-17T12:05:40+01:00 [CODE] Added recovery snapshots, optional project backups, project master settings and configurable, cancellable WAV export with clipping confirmation. 47 tests passed; macOS startup and Windows build verified.

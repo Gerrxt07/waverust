@@ -26,6 +26,7 @@ pub enum Job {
     Opened(Option<PathBuf>, Session, Library, bool, Option<f32>),
     Autosaved,
     Detected(Option<Tempo>),
+    Spectrogram(crate::spectrogram::Spectrogram),
     ExportReady(PathBuf, waverust_storage::codec::PreparedWav),
     PortableSaved(PathBuf),
 }

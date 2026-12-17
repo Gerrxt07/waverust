@@ -317,3 +317,41 @@ fn master_gesture_has_one_undo_step_and_limits_evict_old_snapshots() {
     studio.undo_or_redo(true);
     assert_eq!(studio.preferences.master_db, -8.0);
 }
+
+#[test]
+fn spectrogram_analyzes_selected_source_range_in_background() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let path: PathBuf = "spectrum.wav".into();
+    let audio = (0..4096)
+        .map(|i| {
+            let signal =
+                (std::f32::consts::TAU * 1500.0 * i as f32 / SAMPLE_RATE as f32).sin() * 0.5;
+            [signal, -signal]
+        })
+        .collect();
+    studio
+        .audio
+        .insert(path.clone(), Arc::new(Audio::new(audio)));
+    let id = studio.insert_clip_at_row(Clip::new(path, 0, 0, 4096), 0, 1000);
+    studio.selected = Some(id);
+    studio.range = Some((1500, 3500));
+    studio.run(Action::Spectrogram, &NoopDialogs);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while studio.pending.is_some() && std::time::Instant::now() < deadline {
+        studio.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let data = studio
+        .spectrogram
+        .as_ref()
+        .expect("spectrogram job completes");
+    assert_eq!((data.timeline_start, data.frames), (1500, 2000));
+    let bin = data.columns[1]
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .unwrap()
+        .0;
+    assert_eq!(bin, 32);
+    assert!(!studio.dirty);
+}

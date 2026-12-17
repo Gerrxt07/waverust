@@ -3,6 +3,7 @@ mod effects;
 pub mod file_drop;
 pub mod settings;
 pub mod shortcuts;
+mod spectrogram;
 pub mod theme;
 pub mod timeline;
 pub mod toolbar;
@@ -27,6 +28,7 @@ pub struct WaveRustApp {
     pub studio: Studio,
     logo: Option<egui::TextureHandle>,
     dialogs: RfdDialogs,
+    spectrogram: spectrogram::SpectrogramView,
 }
 
 impl WaveRustApp {
@@ -50,6 +52,7 @@ impl WaveRustApp {
             studio,
             logo,
             dialogs: RfdDialogs,
+            spectrogram: Default::default(),
         }
     }
 }
@@ -138,6 +141,7 @@ impl eframe::App for WaveRustApp {
                 timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
             });
 
+        self.spectrogram.show(ctx, &mut self.studio.spectrogram);
         if self.studio.settings {
             settings::settings_panel(&mut self.studio, ctx);
         }

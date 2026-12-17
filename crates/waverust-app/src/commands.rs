@@ -392,6 +392,7 @@ impl Studio {
             }
             Action::Undo => self.undo_or_redo(true),
             Action::Redo => self.undo_or_redo(false),
+            Action::Spectrogram => self.analyze_spectrogram(),
             Action::Analyze => {
                 let clip = self
                     .selected

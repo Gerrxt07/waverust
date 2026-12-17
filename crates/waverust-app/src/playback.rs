@@ -163,6 +163,10 @@ impl Studio {
                 self.set_tempo(guess);
             }
             Ok(Job::Autosaved) => {}
+            Ok(Job::Spectrogram(data)) => {
+                self.spectrogram = Some(std::sync::Arc::new(data));
+                self.set_status("Source spectrogram ready");
+            }
             Ok(Job::PortableSaved(path)) => {
                 self.set_status(format!("Saved portable copy {}", display_name(&path)))
             }

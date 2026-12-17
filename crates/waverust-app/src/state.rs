@@ -49,6 +49,7 @@ pub struct Studio {
     pub group: BTreeSet<ClipId>,
     pub status: String,
     pub settings: bool,
+    pub spectrogram: Option<Arc<crate::spectrogram::Spectrogram>>,
     pub binding: Option<waverust_core::Action>,
     pub path: Option<PathBuf>,
     pub playing: bool,
@@ -111,6 +112,7 @@ impl Studio {
             group: BTreeSet::new(),
             status: "Ready".into(),
             settings: false,
+            spectrogram: None,
             binding: None,
             path: None,
             playing: false,
@@ -245,6 +247,7 @@ impl Studio {
     pub fn reset(&mut self) {
         self.clear_recovery();
         self.export_warning = None;
+        self.spectrogram = None;
         self.pause();
         self.session = Session::default();
         self.audio.clear();

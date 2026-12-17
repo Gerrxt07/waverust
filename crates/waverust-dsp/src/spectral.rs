@@ -22,6 +22,20 @@ impl Default for Spectral {
 }
 
 impl Spectral {
+    /// One spectrum from a stereo source window. Averaging power preserves antiphase signals.
+    pub fn magnitude_db(&self, frames: &[Frame]) -> [f32; N / 2 + 1] {
+        let left = self.analyze(frames, 0, 0);
+        let right = self.analyze(frames, 0, 1);
+        let coherent_gain: f32 = self.window.iter().sum();
+        std::array::from_fn(|bin| {
+            let compensation = if bin == 0 || bin == N / 2 { 1.0 } else { 2.0 };
+            let amplitude = ((left[bin].norm_sqr() + right[bin].norm_sqr()) * 0.5).sqrt()
+                * compensation
+                / coherent_gain;
+            (20.0 * amplitude.max(1e-6).log10()).clamp(-120.0, 0.0)
+        })
+    }
+
     /// Mean stereo power spectrum of a noise-only selection.
     pub fn profile(&self, frames: &[Frame]) -> Vec<f32> {
         let mut power = vec![0.0; N / 2 + 1];
@@ -118,6 +132,30 @@ impl Spectral {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spectrum_finds_bin_for_antiphase_stereo_tone() {
+        let frames: Vec<_> = (0..N)
+            .map(|i| {
+                let tone = (std::f32::consts::TAU * 32.0 * i as f32 / N as f32).sin() * 0.5;
+                [tone, -tone]
+            })
+            .collect();
+        let fft = Spectral::default();
+        let db = fft.magnitude_db(&frames);
+        let (bin, peak) = db
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        assert_eq!(bin, 32);
+        assert!((*peak + 6.0206).abs() < 0.01);
+        assert!(
+            fft.magnitude_db(&[[0.0; 2]; N])
+                .iter()
+                .all(|bin| *bin == -120.0)
+        );
+    }
 
     #[test]
     fn overlap_add_preserves_signal_and_reduces_profiled_noise() {

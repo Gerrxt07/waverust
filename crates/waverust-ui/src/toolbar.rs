@@ -117,7 +117,10 @@ pub fn command_bars(
                             Action::Snap,
                         ],
                     ),
-                    ("Analyze", &[Action::Analyze, Action::SetBeat]),
+                    (
+                        "Analyze",
+                        &[Action::Analyze, Action::SetBeat, Action::Spectrogram],
+                    ),
                 ];
                 ui.scope(|ui| {
                     ui.spacing_mut().button_padding = vec2(8.0, 2.0);
