@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T18:56:04+01:00 [CODE] Unified mixer and effect faders. The grabbed clip now floats and tilts with pointer velocity while the flat outline shows the actual destination. 64 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:48:23+01:00 [CODE] Extended the existing Interface animations preference across startup, native menus and dialogs, transport and editor controls, timeline feedback, and job status. Added reduced-motion coverage. 62 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:43:19+01:00 [CODE] Added a short WaveRust startup splash using the existing logo. Input dismisses it without swallowing incoming file drops. 61 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:41:14+01:00 [CODE] Replaced the WaveRust logo with an orange and black waveform mark. Regenerated Windows icons and the macOS bundle. 60 tests passed; macOS startup and Windows cross-build verified.

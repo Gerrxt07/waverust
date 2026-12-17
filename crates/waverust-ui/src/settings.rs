@@ -1,7 +1,7 @@
 use crate::{
     shortcuts,
     theme::Palette,
-    widgets::{checkbox, segmented_pair},
+    widgets::{checkbox, fader, segmented_pair},
 };
 use eframe::egui::{self, Context, RichText};
 use waverust_app::Studio;
@@ -83,7 +83,7 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                     palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Audio output").strong().size(13.0));
                         let mut db = studio.preferences.master_db;
-                        let master = ui.add(egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))
+                        let master = fader(ui, true, egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))
                             .on_hover_text("Monitoring only");
                         if master.changed() {
                             studio.edit_master_db(db, (master.dragged() || master.drag_stopped()).then_some(waverust_core::history::Gesture::Master));

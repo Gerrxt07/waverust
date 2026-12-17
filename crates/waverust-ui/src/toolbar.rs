@@ -1,7 +1,9 @@
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{TransportIcon, capsule_divider, control_feedback, field, readout, transport_button},
+    widgets::{
+        TransportIcon, capsule_divider, control_feedback, fader, field, readout, transport_button,
+    },
 };
 use eframe::egui::{
     self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
@@ -342,12 +344,16 @@ fn master_dynamics(ui: &mut Ui, studio: &mut Studio) {
     ui.checkbox(&mut settings.compressor, "Compressor");
     let mut drag = false;
     ui.add_enabled_ui(settings.compressor, |ui| {
-        let threshold = ui.add(
+        let threshold = fader(
+            ui,
+            true,
             egui::Slider::new(&mut settings.threshold_db, -60.0..=0.0)
                 .text("Threshold")
                 .suffix(" dBFS"),
         );
-        let ratio = ui.add(
+        let ratio = fader(
+            ui,
+            true,
             egui::Slider::new(&mut settings.ratio, 1.0..=20.0)
                 .text("Ratio")
                 .suffix(":1"),
@@ -359,7 +365,8 @@ fn master_dynamics(ui: &mut Ui, studio: &mut Studio) {
     });
     ui.separator();
     ui.checkbox(&mut settings.limiter, "Limiter");
-    let ceiling = ui.add_enabled(
+    let ceiling = fader(
+        ui,
         settings.limiter,
         egui::Slider::new(&mut settings.ceiling_db, -12.0..=0.0)
             .text("Ceiling")

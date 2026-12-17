@@ -1,4 +1,5 @@
 use waverust_core::history::Gesture;
+mod drag_preview;
 pub mod grid;
 pub mod waveform;
 
@@ -9,7 +10,7 @@ use crate::{
         grid::{TimelineAxis, paint_lane_grid, paint_timeline_grid, time},
         waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, fade_handles, paint_clip},
     },
-    widgets::{control_feedback, mini_badge},
+    widgets::{control_feedback, fader, mini_badge},
 };
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense,
@@ -587,19 +588,16 @@ pub fn arrangement(
                         .max_rect(gain_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                gain_ui.spacing_mut().interact_size.y = 18.0;
-                gain_ui.spacing_mut().slider_width = 92.0;
                 let mut gain_db = if gain == 0.0 { -20.0 } else { 20.0 * gain.log10() };
-                gain_ui.label(RichText::new("Gain").size(10.5).color(palette.muted));
-                let gain_response = gain_ui.add_enabled(
-                    !pending,
+                gain_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new("Gain").size(10.5).color(palette.muted)));
+                let gain_response = fader(
+                    &mut gain_ui, !pending,
                     egui::Slider::new(&mut gain_db, -20.0..=20.0)
                         .step_by(1.0)
                         .clamping(egui::SliderClamping::Edits)
                         .show_value(false),
                 );
                 let mut gesture = None;
-                control_feedback(&gain_ui, &gain_response, palette.accent);
                 if gain_response.changed() {
                     gesture = (gain_response.dragged() || gain_response.drag_stopped()).then_some(Gesture::TrackGain(track_id));
                     gain = 10.0_f32.powf(gain_db / 20.0);
@@ -649,16 +647,17 @@ pub fn arrangement(
                         .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 88.0), vec2(HEADER - 24.0, 20.0)))
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                pan_ui.spacing_mut().interact_size.y = 18.0;
-                pan_ui.spacing_mut().slider_width = 92.0;
-                pan_ui.label("Pan");
-                let pan_response = pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
+                pan_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new("Pan").size(10.5).color(palette.muted)));
+                let pan_response = fader(&mut pan_ui, !pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
                     .on_hover_text("Stereo balance · left / center / right");
-                control_feedback(&pan_ui, &pan_response, palette.accent);
                 if pan_response.changed() {
                     changed = true;
                     gesture = (pan_response.dragged() || pan_response.drag_stopped()).then_some(Gesture::TrackPan(track_id));
                 }
+                let pan_text = if pan == 0.0 { "Center".to_owned() } else {
+                    format!("{} {:02.0}%", if pan < 0.0 { "L" } else { "R" }, pan.abs() * 100.0)
+                };
+                pan_ui.label(RichText::new(pan_text).monospace().size(10.5));
                 if changed && !pending {
                     edit = Some((
                         row,
@@ -732,8 +731,12 @@ pub fn arrangement(
                     );
                     let (fade_in, fade_out) =
                         track.effective_fades(clip_index, studio.preferences.auto_crossfade);
+                    let mut clip_painter = painter.clone();
+                    if studio.drag.is_some() && active {
+                        clip_painter.multiply_opacity(0.52);
+                    }
                     paint_clip(
-                        &painter,
+                        &clip_painter,
                         shown,
                         axis,
                         &studio.audio,
@@ -1000,6 +1003,20 @@ pub fn arrangement(
                     }
                 });
 
+            let lift = animate(ui.ctx(), ui.id().with("drag_lift"), destination.is_some(), prefs_anim);
+            let tilt = if prefs_anim && destination.is_some() {
+                let velocity = ui.input(|input| input.pointer.velocity());
+                let target = (velocity.x / 1350.0 + velocity.y / 3000.0).clamp(-1.0, 1.0) * -0.085;
+                if target.abs() >= 0.001 {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+                }
+                ui.ctx().animate_value_with_time(ui.id().with("drag_sway"), target, 0.105)
+            } else {
+                if prefs_anim {
+                    ui.ctx().animate_value_with_time(ui.id().with("drag_sway"), 0.0, 0.0);
+                }
+                0.0
+            };
             if let Some((anchor, movement)) = destination {
                 let ids = studio.moving_clips();
                 let ghost_clip = Rect::from_min_max(
@@ -1008,7 +1025,7 @@ pub fn arrangement(
                 )
                 .intersect(ui.clip_rect());
                 let ghost_painter = painter.with_clip_rect(ghost_clip);
-                for id in ids {
+                for id in ids.into_iter().filter(|id| *id != anchor).chain(std::iter::once(anchor)) {
                     if let Some((old_row, _)) = studio.clip_location(id)
                         && let Some(clip) = studio.clip(id)
                     {
@@ -1028,30 +1045,50 @@ pub fn arrangement(
                             ),
                         );
                         let source_track = &studio.session.tracks[old_row];
-                        // Floating shadow and lifted preview.
-                        ghost_painter.rect_filled(
-                            bounds.translate(vec2(3.0, 4.0)),
-                            CornerRadius::same(4),
-                            Color32::from_black_alpha(if palette.dark { 60 } else { 28 }),
+                        let is_anchor = id == anchor;
+                        let target = bounds.intersect(ghost_clip);
+                        if !target.is_positive() {
+                            continue;
+                        }
+                        ghost_painter.rect_stroke(
+                            target, 4,
+                            Stroke::new(1.0_f32, palette.accent.gamma_multiply(if is_anchor { 0.75 } else { 0.4 })),
+                            StrokeKind::Inside,
                         );
-                        paint_clip(
-                            &ghost_painter,
-                            bounds,
-                            axis,
-                            &studio.audio,
-                            &palette,
-                            ClipAppearance {
-                                track: source_track,
-                                clip,
-                                start,
-                                selected: true,
-                                selection: 1.0,
-                                audible: source_track.is_audible(solo_active),
-                                moving: true,
-                                fade_in: clip.fade_in.min(clip.length),
-                                fade_out: clip.fade_out.min(clip.length),
-                            },
-                        );
+                        let elevation = if is_anchor { 9.0 * lift } else { 3.0 * lift };
+                        let lifted = bounds.translate(vec2(0.0, -elevation));
+                        let shown = lifted.intersect(ghost_clip);
+                        if !shown.is_positive() {
+                            continue;
+                        }
+                        // Cap the edge displacement on clips that span much of the viewport.
+                        let max_tilt = 20.0 / shown.width().max(1.0);
+                        let angle = if is_anchor { tilt.clamp(-max_tilt, max_tilt) } else { 0.0 };
+                        drag_preview::paint_tilted(&ghost_painter, shown.center(), angle, || {
+                            ghost_painter.rect_filled(
+                                shown.translate(vec2(3.0 + lift * 2.0, 4.0 + elevation)),
+                                CornerRadius::same(5),
+                                Color32::from_black_alpha(if is_anchor { 85 } else { 38 }),
+                            );
+                            paint_clip(
+                                &ghost_painter,
+                                shown,
+                                axis,
+                                &studio.audio,
+                                &palette,
+                                ClipAppearance {
+                                    track: source_track,
+                                    clip,
+                                    start,
+                                    selected: true,
+                                    selection: 1.0,
+                                    audible: source_track.is_audible(solo_active),
+                                    moving: true,
+                                    fade_in: clip.fade_in.min(clip.length),
+                                    fade_out: clip.fade_out.min(clip.length),
+                                },
+                            );
+                        });
                     }
                 }
                 if let Some(guide) = movement.guide {

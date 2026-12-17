@@ -13,7 +13,7 @@ The top menu organizes project, editing, transport, track and analysis commands.
 3. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
 4. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
 
-Use **Move** to drag clips. Shift-click clips to move them together, or click a track number to select all its clips and Shift-click more track numbers. Grab any selected clip to move the group. The waveform preview tracks the destination and a guide shows when a clip edge snaps. Hold Alt (Option on Mac) while dragging to bypass snapping. Use Left/Right for 1 ms nudges or Shift + Left/Right for 10 ms. Nudge keys can be reassigned in Settings.
+Use **Move** to drag clips. Shift-click clips to move them together, or click a track number to select all its clips and Shift-click more track numbers. Grab any selected clip to move the group. The grabbed clip lifts above its destination and tilts with pointer movement. The outline below shows the exact drop position and a guide marks snapping. Hold Alt (Option on Mac) while dragging to bypass snapping. Use Left/Right for 1 ms nudges or Shift + Left/Right for 10 ms. Nudge keys can be reassigned in Settings.
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. Click a clip in either tool mode to select it. A split or trim uses the playhead inside the clip. Editing is available even when no steady tempo is detected.
 

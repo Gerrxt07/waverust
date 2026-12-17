@@ -20,6 +20,7 @@ struct MeshKey {
     clip_length: usize,
     reversed: bool,
     silent: bool,
+    moving: bool,
     color: egui::Color32,
 }
 
@@ -193,6 +194,7 @@ pub fn paint_clip(
                 clip_length: clip.length,
                 reversed: clip.effects.reversed,
                 silent: clip.effects.silent,
+                moving,
                 color: wave,
             };
             let file_ref = Arc::downgrade(file);
@@ -244,8 +246,10 @@ pub fn paint_clip(
                 let mesh = Arc::new(mesh);
                 painter.ctx().data_mut(|data| {
                     let entries = data.get_temp_mut_or_default::<Vec<MeshEntry>>(cache_id);
-                    entries
-                        .retain(|entry| entry.key.id != clip.id && entry.file.strong_count() > 0);
+                    entries.retain(|entry| {
+                        (entry.key.id != clip.id || entry.key.moving != moving)
+                            && entry.file.strong_count() > 0
+                    });
                     if entries.len() >= 48 {
                         entries.remove(0);
                     }

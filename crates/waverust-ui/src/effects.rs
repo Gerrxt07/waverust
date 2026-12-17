@@ -1,4 +1,4 @@
-use crate::widgets::control_feedback;
+use crate::widgets::fader;
 use eframe::egui;
 use waverust_app::{Studio, effects::EffectEdit};
 use waverust_core::ClipId;
@@ -39,13 +39,13 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         .unwrap_or_default();
     {
         ui.label("Changes are audible during playback");
-        let gain = ui.add(
+        let gain = fader(
+            ui,
+            true,
             egui::Slider::new(&mut effects.gain_db, -60.0..=60.0)
                 .suffix(" dB")
                 .text("Clip gain"),
         );
-        let accent = ui.visuals().selection.stroke.color;
-        control_feedback(ui, &gain, accent);
         let mut changed = gain.changed();
         let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
         changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
@@ -72,10 +72,11 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
             changed = true;
         }
         if !effects.noise_profile.is_empty() {
-            let noise = ui.add(
+            let noise = fader(
+                ui,
+                true,
                 egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0).text("Noise reduction"),
             );
-            control_feedback(ui, &noise, accent);
             if noise.changed() {
                 changed = true;
                 gesture =
@@ -111,12 +112,13 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                 .zip(["Low", "Mid", "High"])
                 .enumerate()
             {
-                let band = ui.add(
+                let band = fader(
+                    ui,
+                    true,
                     egui::Slider::new(db, -18.0..=18.0)
                         .suffix(" dB")
                         .text(label),
                 );
-                control_feedback(ui, &band, accent);
                 if band.changed() {
                     changed = true;
                     gesture = (band.dragged() || band.drag_stopped())
@@ -184,11 +186,19 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         } else {
             "Entire clip"
         });
-        ui.add(egui::Slider::new(&mut editor.target_dbfs, -30.0..=0.0).suffix(" dBFS"));
+        fader(
+            ui,
+            true,
+            egui::Slider::new(&mut editor.target_dbfs, -30.0..=0.0).suffix(" dBFS"),
+        );
         if ui.button("Normalize peak").clicked() {
             studio.edit_clip_effects(id, EffectEdit::Normalize(editor.target_dbfs), range);
         }
-        ui.add(egui::Slider::new(&mut editor.delta_db, -24.0..=24.0).suffix(" dB"));
+        fader(
+            ui,
+            true,
+            egui::Slider::new(&mut editor.delta_db, -24.0..=24.0).suffix(" dB"),
+        );
         if ui.button("Apply gain change").clicked() {
             studio.edit_clip_effects(id, EffectEdit::Amplify(editor.delta_db), range);
         }

@@ -33,6 +33,44 @@ pub fn control_feedback(ui: &Ui, response: &Response, accent: Color32) {
     }
 }
 
+const FADER_WIDTH: f32 = 104.0;
+const FADER_HEIGHT: f32 = 20.0;
+
+/// Give horizontal mixer and effect controls the same rail and thumb dimensions.
+pub fn fader(ui: &mut Ui, enabled: bool, slider: egui::Slider<'_>) -> Response {
+    let accent = ui.visuals().selection.stroke.color;
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = FADER_WIDTH;
+            ui.spacing_mut().slider_rail_height = 4.0;
+            ui.spacing_mut().interact_size.y = FADER_HEIGHT;
+            let visuals = ui.visuals_mut();
+            let ink = visuals.text_color();
+            visuals.selection.bg_fill = accent;
+            visuals.widgets.inactive.bg_fill = visuals.extreme_bg_color;
+            for state in [
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+            ] {
+                state.expansion = 0.0;
+                state.corner_radius = CornerRadius::same(2);
+                state.fg_stroke = Stroke::new(1.5_f32, ink);
+            }
+            visuals.widgets.hovered.bg_fill = accent;
+            visuals.widgets.active.bg_fill = accent;
+            ui.add_enabled(
+                enabled,
+                slider
+                    .trailing_fill(true)
+                    .handle_shape(egui::style::HandleShape::Rect { aspect_ratio: 0.48 }),
+            )
+        })
+        .inner;
+    control_feedback(ui, &response, accent);
+    response
+}
+
 /// Applies the inset field look to widgets added inside `ui`.
 pub fn field_style(ui: &mut Ui, palette: &Palette) {
     let v = ui.visuals_mut();
@@ -310,4 +348,36 @@ pub fn readout(ui: &mut Ui, palette: &Palette, text: &str, width: f32, color: Co
         color,
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fader_rail_size_does_not_depend_on_parent_spacing_or_value() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.spacing_mut().slider_width = 180.0;
+                ui.spacing_mut().interact_size.y = 36.0;
+                let mut gain = 8.0;
+                let gain = fader(
+                    ui,
+                    true,
+                    egui::Slider::new(&mut gain, -20.0..=20.0).show_value(false),
+                );
+                ui.spacing_mut().slider_width = 50.0;
+                ui.spacing_mut().interact_size.y = 16.0;
+                let mut pan = -0.75;
+                let pan = fader(
+                    ui,
+                    false,
+                    egui::Slider::new(&mut pan, -1.0..=1.0).show_value(false),
+                );
+                assert_eq!(gain.rect.size(), vec2(FADER_WIDTH, FADER_HEIGHT));
+                assert_eq!(pan.rect.size(), gain.rect.size());
+            });
+        });
+    }
 }
