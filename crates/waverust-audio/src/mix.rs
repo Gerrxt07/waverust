@@ -1,8 +1,7 @@
 use std::sync::Arc;
-use waverust_core::{Audio, Clip, Frame, Library, Pattern, Session, TrackId};
+use waverust_core::{Audio, Clip, Frame, Library, Pattern, Session};
 
 struct Voice {
-    track: TrackId,
     audio: Arc<Audio>,
     clip: Clip,
     gain: Frame,
@@ -36,7 +35,6 @@ impl Mix {
                 };
                 let (fade_in, fade_out) = track.effective_fades(index, auto_crossfade);
                 voices.push(Voice {
-                    track: track.id,
                     audio: file,
                     clip: clip.clone(),
                     gain: {
@@ -83,32 +81,6 @@ impl Mix {
         output.fill([0.0; 2]);
         for voice in &self.voices {
             self.render_voice(voice, start, output);
-        }
-    }
-
-    pub(crate) fn render_metered(
-        &self,
-        start: usize,
-        output: &mut [Frame],
-        peaks: &mut Vec<(TrackId, f32)>,
-    ) {
-        output.fill([0.0; 2]);
-        peaks.clear();
-        let mut track_output = [[0.0; 2]; crate::output::BLOCK];
-        let track_output = &mut track_output[..output.len()];
-        for voices in self.voices.chunk_by(|a, b| a.track == b.track) {
-            track_output.fill([0.0; 2]);
-            for voice in voices {
-                self.render_voice(voice, start, track_output);
-            }
-            let mut peak = 0.0_f32;
-            for (dst, track) in output.iter_mut().zip(track_output.iter()) {
-                for channel in 0..2 {
-                    dst[channel] += track[channel];
-                    peak = peak.max(track[channel].abs());
-                }
-            }
-            peaks.push((voices[0].track, peak));
         }
     }
 

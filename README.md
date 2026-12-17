@@ -54,9 +54,8 @@ The device timing estimate excludes the mixer queue and is not end-to-end latenc
 
 ## Mixing and clip effects
 
-The **Master** slider applies to monitoring. Its meter reports the peak after
-master gain and before clipping protection. Track meters show post-fader,
-post-pan peaks before the master stage. WAV export uses track and clip settings.
+The **Master** slider in **Settings → Audio output** applies to monitoring.
+WAV export uses track and clip settings.
 
 Select a clip and open **Clip effects** for gain, reverse, silence, fade curve,
 and spectral noise reduction. Clips keep their original audio. Undo restores

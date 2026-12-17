@@ -629,10 +629,6 @@ pub fn arrangement(
                 pan_ui.label("Pan");
                 changed |= pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
                     .on_hover_text("Stereo balance · left / center / right").changed();
-                let peak = studio.track_peak(track_id);
-                pan_ui.add_sized([48.0, 8.0], egui::ProgressBar::new(((20.0 * peak.log10() + 60.0) / 60.0).clamp(0.0, 1.0))
-                    .fill(if peak > 1.0 { palette.mute } else { palette.accent }))
-                    .on_hover_text(format!("Track peak: {:.1} dBFS", 20.0 * peak.log10()));
                 if changed && !pending {
                     edit = Some((
                         row,

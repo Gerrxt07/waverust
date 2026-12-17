@@ -33,16 +33,6 @@ impl Studio {
         }
     }
 
-    pub fn master_peak(&self) -> f32 {
-        self.output.as_deref().map_or(0.0, AudioEngine::master_peak)
-    }
-
-    pub fn track_peak(&self, track: waverust_core::TrackId) -> f32 {
-        self.output
-            .as_deref()
-            .map_or(0.0, |output| output.track_peak(track))
-    }
-
     pub fn set_tempo(&mut self, guess: Option<waverust_dsp::Tempo>) {
         if let Some(guess) = guess {
             self.session.bpm = guess.bpm;

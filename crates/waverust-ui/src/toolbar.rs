@@ -170,82 +170,6 @@ pub fn command_bars(
             });
         });
 
-    egui::TopBottomPanel::top("master_output").show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Master");
-            let mut db = studio.preferences.master_db;
-            let response = ui
-                .add(
-                    egui::Slider::new(&mut db, -60.0..=0.0)
-                        .suffix(" dB")
-                        .step_by(1.0),
-                )
-                .on_hover_text("Monitoring only. WAV export uses the project mix.");
-            if response.changed() {
-                studio.set_master_db(db);
-            }
-            if response.drag_stopped() || (response.changed() && !response.dragged()) {
-                studio.persist_preferences();
-            }
-            let effect_clip = studio.selected.or_else(|| {
-                let (from, to) = studio.range?;
-                let track = studio
-                    .session
-                    .tracks
-                    .iter()
-                    .find(|track| Some(track.id) == studio.track)?;
-                track
-                    .clips
-                    .iter()
-                    .find(|clip| clip.start < to && clip.end() > from)
-                    .map(|clip| clip.id)
-            });
-            ui.add_enabled_ui(
-                (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
-                |ui| {
-                    ui.menu_button("Clip effects", |ui| {
-                        if let Some(id) = effect_clip {
-                            crate::effects::menu(ui, studio, id);
-                        }
-                        if studio.range.is_some() && ui.button("Insert silent clip").clicked() {
-                            studio.generate_silence();
-                        }
-                    });
-                },
-            );
-            let peak = studio.master_peak();
-            let now = ui.input(|input| input.time);
-            let clipped = ui.data_mut(|data| {
-                let id = ui.id().with("master_clip_hold");
-                if peak > 1.0 {
-                    data.insert_temp(id, now + 1.0);
-                }
-                studio.playing && data.get_temp::<f64>(id).is_some_and(|until| now < until)
-            });
-            let text = if clipped {
-                if peak > 0.0 {
-                    format!("CLIP  {:+.1} dBFS", 20.0 * peak.log10())
-                } else {
-                    "CLIP".into()
-                }
-            } else if peak > 0.0 {
-                format!("{:.1} dBFS", 20.0 * peak.log10())
-            } else {
-                "−∞ dBFS".into()
-            };
-            ui.add_sized(
-                [120.0, 18.0],
-                egui::ProgressBar::new(((20.0 * peak.log10() + 60.0) / 60.0).clamp(0.0, 1.0))
-                    .fill(if clipped {
-                        palette.mute
-                    } else {
-                        palette.accent
-                    })
-                    .text(text),
-            );
-        });
-    });
-
     // Transport bar: 40 px on the panel ground, 6 px above and below.
     egui::TopBottomPanel::top("editor_tools")
         .frame(
@@ -257,17 +181,6 @@ pub fn command_bars(
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                let running = studio.playing;
-                let play_tool = if running {
-                    TransportIcon::Pause
-                } else {
-                    TransportIcon::Play
-                };
-                if transport_button(ui, palette, play_tool, running, if running { "Pause" } else { "Play" })
-                    .clicked()
-                {
-                    *command = Some(Action::Play);
-                }
                 if transport_button(
                     ui,
                     palette,
@@ -280,10 +193,27 @@ pub fn command_bars(
                     *command = Some(Action::Stop);
                 }
 
+                let running = studio.playing;
+                let play_tool = if running {
+                    TransportIcon::Pause
+                } else {
+                    TransportIcon::Play
+                };
+                if transport_button(ui, palette, play_tool, running, if running { "Pause" } else { "Play" })
+                    .clicked()
+                {
+                    *command = Some(Action::Play);
+                }
                 ui.add_space(16.0);
-                readout(ui, palette, &time(studio.cursor), 128.0, palette.text);
+                let ticks = ((studio.cursor as f64 - studio.session.anchor as f64)
+                    / waverust_core::beat_frames(studio.session.bpm) * 960.0).floor() as i64;
+                let beat = ticks.div_euclid(960);
+                let position = format!("{:>3}. {}. {}. {:03}", beat.div_euclid(4) + 1,
+                    beat.rem_euclid(4) + 1, ticks.rem_euclid(960) / 240 + 1, ticks.rem_euclid(240));
+                readout(ui, palette, &position, 128.0, palette.text).on_hover_text("Bar, beat, sixteenth and tick");
+                readout(ui, palette, &time(studio.cursor), 92.0, palette.muted);
 
-                ui.add_space(8.0);
+                ui.add_space(16.0);
                 field(ui, palette, |ui| {
                     let mut bpm = studio.session.bpm;
                     let changed = ui
@@ -332,6 +262,32 @@ pub fn command_bars(
                 {
                     *command = Some(Action::Snap);
                 }
+            let effect_clip = studio.selected.or_else(|| {
+                let (from, to) = studio.range?;
+                let track = studio
+                    .session
+                    .tracks
+                    .iter()
+                    .find(|track| Some(track.id) == studio.track)?;
+                track
+                    .clips
+                    .iter()
+                    .find(|clip| clip.start < to && clip.end() > from)
+                    .map(|clip| clip.id)
+            });
+            ui.add_enabled_ui(
+                (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
+                |ui| {
+                    ui.menu_button("Clip effects", |ui| {
+                        if let Some(id) = effect_clip {
+                            crate::effects::menu(ui, studio, id);
+                        }
+                        if studio.range.is_some() && ui.button("Insert silent clip").clicked() {
+                            studio.generate_silence();
+                        }
+                    });
+                },
+            );
             });
         });
 }

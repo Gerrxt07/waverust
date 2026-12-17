@@ -5,7 +5,6 @@ use cpal::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::error::Error;
-use std::sync::Mutex;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
@@ -13,7 +12,7 @@ use std::sync::{
 };
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use waverust_core::{Frame, SAMPLE_RATE, TrackId};
+use waverust_core::{Frame, SAMPLE_RATE};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 pub const BLOCK: usize = 512;
@@ -24,12 +23,6 @@ pub trait AudioEngine {
     fn update_loop(&self, mix: Mix);
     fn replace_mix(&self, _mix: Mix) {}
     fn set_master_db(&mut self, _db: f32) {}
-    fn master_peak(&self) -> f32 {
-        0.0
-    }
-    fn track_peak(&self, _track: TrackId) -> f32 {
-        0.0
-    }
     fn position(&self) -> Option<usize>;
     fn take_error(&mut self) -> Option<String> {
         None
@@ -130,25 +123,6 @@ impl AudioEngine for Output {
         }
     }
 
-    fn master_peak(&self) -> f32 {
-        self.transport.as_ref().map_or(0.0, |transport| {
-            f32::from_bits(transport.state.peak.swap(0, Ordering::Relaxed))
-        })
-    }
-
-    fn track_peak(&self, track: TrackId) -> f32 {
-        self.transport
-            .as_ref()
-            .and_then(|transport| transport.state.track_peaks.try_lock().ok())
-            .and_then(|peaks| {
-                peaks
-                    .iter()
-                    .find(|(id, _)| *id == track)
-                    .map(|(_, peak)| *peak)
-            })
-            .unwrap_or(0.0)
-    }
-
     fn position(&self) -> Option<usize> {
         let transport = self.transport.as_ref()?;
         if transport.state.ended.load(Ordering::Acquire)
@@ -187,8 +161,6 @@ struct StreamState {
     underruns: AtomicUsize,
     max_lead_us: AtomicUsize,
     master: AtomicU32,
-    peak: AtomicU32,
-    track_peaks: Mutex<Vec<(TrackId, f32)>>,
 }
 
 struct Transport {
@@ -250,7 +222,6 @@ impl Transport {
         let state = Arc::new(StreamState::default());
         let (updates, receiver) = mpsc::channel();
         let mut render = Render::new(mix, start, looped, receiver, rate);
-        render.meters = Some(Arc::clone(&state));
         fill(&mut producer, &mut render, &state);
         let stream = output_stream(
             &device,
@@ -356,7 +327,6 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                 );
             }
             let target = f32::from_bits(status.master.load(Ordering::Relaxed));
-            let mut peak = 0.0_f32;
             let mut consumed = 0;
             let mut missed = false;
             for out in data.chunks_mut(channels) {
@@ -383,7 +353,6 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                 gain += (target - gain).clamp(-1.0 / ramp, 1.0 / ramp);
                 let frame = frame.map(|sample| {
                     let scaled = sample * gain;
-                    peak = peak.max(scaled.abs());
                     scaled.clamp(-1.0, 1.0)
                 });
                 if let [mono] = out {
@@ -397,7 +366,6 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     }
                 }
             }
-            status.peak.fetch_max(peak.to_bits(), Ordering::Relaxed);
             status.consumed.fetch_add(consumed, Ordering::Relaxed);
             if missed {
                 status.underruns.fetch_add(1, Ordering::Relaxed);
@@ -423,7 +391,6 @@ struct Render {
     phase: u64,
     left: Option<Frame>,
     right: Option<Frame>,
-    meters: Option<Arc<StreamState>>,
 }
 
 impl Render {
@@ -440,7 +407,6 @@ impl Render {
             phase: 0,
             left: None,
             right: None,
-            meters: None,
         }
     }
 
@@ -459,13 +425,7 @@ impl Render {
             }
             self.valid = BLOCK.min(self.mix.end - self.frame);
             let output = &mut self.block[..self.valid];
-            if let Some(state) = &self.meters
-                && let Ok(mut peaks) = state.track_peaks.try_lock()
-            {
-                self.mix.render_metered(self.frame, output, &mut peaks);
-            } else {
-                self.mix.render_unclamped(self.frame, output);
-            }
+            self.mix.render_unclamped(self.frame, output);
             if let Some(previous) = previous {
                 let ramp = self.valid.min(SAMPLE_RATE as usize / 200);
                 let mut old = [[0.0; 2]; BLOCK];

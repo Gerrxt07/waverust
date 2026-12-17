@@ -23,6 +23,15 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                 .show(ui, |ui| {
                     palette.card_frame().show(ui, |ui| {
                         ui.label(RichText::new("Audio output").strong().size(13.0));
+                        let mut db = studio.preferences.master_db;
+                        let master = ui.add(egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))
+                            .on_hover_text("Monitoring only");
+                        if master.changed() {
+                            studio.set_master_db(db);
+                        }
+                        if master.drag_stopped() || (master.changed() && !master.dragged()) {
+                            studio.persist_preferences();
+                        }
                         let device = &mut studio.preferences.output_device;
                         egui::ComboBox::from_id_salt("output_device")
                             .selected_text(device.as_deref().unwrap_or("System default"))
