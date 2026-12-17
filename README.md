@@ -15,6 +15,9 @@ The top menu organizes project, editing, transport, track and analysis commands.
 
 Use **Move** to drag clips. Shift-click clips to move them together, or click a track number to select all its clips and Shift-click more track numbers. Grab any selected clip to move the group. The grabbed clip lifts above its destination and tilts with pointer movement. The outline below shows the exact drop position and a guide marks snapping. Hold Alt (Option on Mac) while dragging to bypass snapping. Use Left/Right for 1 ms nudges or Shift + Left/Right for 10 ms. Nudge keys can be reassigned in Settings.
 
+Select a clip and choose **Edit → Rename clip** to label it independently of the audio filename.
+In **Move** mode the clip's context menu also offers renaming. Clear the custom name to show the filename again.
+
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. Click a clip in either tool mode to select it. A split or trim uses the playhead inside the clip. Editing is available even when no steady tempo is detected.
 
 In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › Timeline › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks. The ruler reveals musical subdivisions as you zoom in. At sample zoom it shows sample numbers and individual points for both channels. **Fit** displays the selection or the whole project.

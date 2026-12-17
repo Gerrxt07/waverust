@@ -1,3 +1,4 @@
+mod clip_name;
 pub mod dialogs;
 mod effects;
 pub mod file_drop;

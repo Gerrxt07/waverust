@@ -3,7 +3,7 @@ use crate::{
     timeline::grid::TimelineAxis,
 };
 use eframe::egui::{self, Align2, CornerRadius, FontId, Rect, Stroke, StrokeKind, pos2, vec2};
-use waverust_core::{Clip, Library, Track, display_name};
+use waverust_core::{Clip, Library, Track};
 
 use std::sync::{Arc, Weak};
 
@@ -285,7 +285,7 @@ pub fn paint_clip(
             .text(
                 pos2(header_rect.left() + 5.0, header_rect.center().y),
                 Align2::LEFT_CENTER,
-                display_name(&clip.path),
+                clip.display_name(),
                 FontId::proportional(10.5),
                 if audible { palette.text } else { palette.muted },
             );

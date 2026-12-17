@@ -787,6 +787,7 @@ pub fn arrangement(
                     let response = response.on_hover_text(
                         "Drag to move · Drag a corner handle for fades · Shift-click to group · Alt-drag for free placement",
                     );
+                    response.context_menu(|ui| crate::clip_name::menu(ui, studio, clip.id));
                     control_feedback(ui, &response, palette.accent);
                     let hover_handle = response.hover_pos().and_then(|hover| fade_zone(shown, bounds, handles, hover));
                     for (handle, side) in handles.into_iter().zip([FadeSide::In, FadeSide::Out]) {

@@ -252,6 +252,8 @@ pub struct Clip {
     #[serde(default)]
     pub id: ClipId,
     pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub start: usize,
     pub offset: usize,
     pub length: usize,
@@ -270,6 +272,7 @@ impl Clip {
         Self {
             id: ClipId::NONE,
             path,
+            name: None,
             start,
             offset,
             length,
@@ -278,6 +281,12 @@ impl Clip {
             range_fades: Vec::new(),
             effects: ClipEffects::default(),
         }
+    }
+
+    pub fn display_name(&self) -> String {
+        self.name
+            .clone()
+            .unwrap_or_else(|| crate::timing::display_name(&self.path))
     }
 
     pub fn end(&self) -> usize {
@@ -293,6 +302,7 @@ impl Clip {
             Self {
                 id: ClipId::NONE,
                 path: self.path.clone(),
+                name: self.name.clone(),
                 start,
                 offset: self.offset
                     + if self.effects.reversed {
@@ -334,6 +344,7 @@ impl Clip {
         let right = Self {
             id: ClipId::NONE,
             path: self.path.clone(),
+            name: self.name.clone(),
             start: frame,
             offset: self.offset + if self.effects.reversed { 0 } else { left },
             length: right_length,

@@ -555,3 +555,44 @@ fn track_effects_survive_reopen_and_render_only_their_own_track() -> waverust_au
     assert!((frame[1] + expected * 0.5).abs() < 0.0001);
     Ok(())
 }
+
+#[test]
+fn clip_names_are_independent_of_audio_and_survive_split_copy_and_reopen()
+-> waverust_audio::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("Source.wav");
+    let (wav, audio) =
+        storage::codec::prepare_source(&source, 32, |write| write(&[[0.25; 2]; 32]))?;
+    wav.persist_new(&source)?;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.audio.insert(source.clone(), Arc::new(audio));
+    let track = studio.session.add_track("Track".into());
+    let first = studio
+        .session
+        .insert_clip(track, Clip::new(source.clone(), 0, 0, 32))
+        .unwrap();
+    studio.rename_clip(first, "Intro");
+    studio.undo_or_redo(true);
+    assert_eq!(studio.clip(first).unwrap().display_name(), "Source");
+    studio.undo_or_redo(false);
+    let (second, _) = studio.session.split_clip(first, 16).unwrap();
+    assert_eq!(studio.clip(second).unwrap().display_name(), "Intro");
+    studio.rename_clip(second, "Break");
+    studio.pick_clips(0, Some(second), false);
+    studio.run(Action::Copy, &NoopDialogs);
+    studio.preferences.snap = false;
+    studio.cursor = 32;
+    studio.run(Action::Paste, &NoopDialogs);
+    let project = dir.path().join("Named.wave");
+    storage::save(&project, &studio.session)?;
+    let (session, _) = storage::open(&project)?;
+    let clips = &session.tracks[0].clips;
+    assert_eq!(
+        clips.iter().map(Clip::display_name).collect::<Vec<_>>(),
+        ["Intro", "Break", "Break"]
+    );
+    assert!(clips.iter().all(|clip| clip.path == source));
+    studio.rename_clip(second, "  ");
+    assert_eq!(studio.clip(second).unwrap().display_name(), "Source");
+    Ok(())
+}

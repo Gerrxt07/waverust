@@ -108,6 +108,22 @@ impl Studio {
         clip_id
     }
 
+    pub fn rename_clip(&mut self, id: ClipId, name: &str) {
+        let name = name.trim();
+        let name = (!name.is_empty()).then_some(name);
+        if self.pending.is_some()
+            || self
+                .clip(id)
+                .is_none_or(|clip| clip.name.as_deref() == name)
+        {
+            return;
+        }
+        self.store_undo();
+        if let Some(clip) = self.session.clip_mut(id) {
+            clip.name = name.map(str::to_owned);
+        }
+    }
+
     pub fn clip_to_split(&self) -> Option<ClipId> {
         let spans_cursor = |&id: &ClipId| {
             self.clip(id)

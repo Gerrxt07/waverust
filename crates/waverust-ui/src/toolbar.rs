@@ -150,6 +150,10 @@ pub fn command_bars(
                                     track_options(ui, studio);
                                 } else if label == "Tools" {
                                     clip_effects_menu(ui, studio);
+                                } else if label == "Edit"
+                                    && let Some(id) = studio.selected
+                                {
+                                    crate::clip_name::menu(ui, studio, id);
                                 }
                             },
                         );

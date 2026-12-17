@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T19:03:55+01:00 [CODE] Added editable clip names in Edit and the Move-mode context menu. Names persist independently of the audio path, survive cut/copy, and participate in undo. 67 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T19:01:42+01:00 [CODE] Added a per-track FX menu for three-band EQ, compressor and limiter. Track processing runs on the summed clips before master dynamics. 66 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:56:04+01:00 [CODE] Unified mixer and effect faders. The grabbed clip now floats and tilts with pointer velocity while the flat outline shows the actual destination. 64 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:48:23+01:00 [CODE] Extended the existing Interface animations preference across startup, native menus and dialogs, transport and editor controls, timeline feedback, and job status. Added reduced-motion coverage. 62 tests passed; macOS startup and Windows cross-build verified.

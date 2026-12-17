@@ -1,5 +1,5 @@
 use crate::{Studio, jobs::Job};
-use waverust_core::{display_name, model::SPECTRAL_WINDOW};
+use waverust_core::model::SPECTRAL_WINDOW;
 
 pub struct Spectrogram {
     pub name: String,
@@ -61,7 +61,7 @@ impl Studio {
             }
             progress.report(count, count)?;
             Ok(Job::Spectrogram(Spectrogram {
-                name: display_name(&clip.path),
+                name: clip.display_name(),
                 timeline_start: clip.start,
                 frames: clip.length,
                 columns,
