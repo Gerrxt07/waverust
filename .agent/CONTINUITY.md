@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T19:06:09+01:00 [CODE] Prepared local WaveRust 0.4.0 in main. Windows x64 EXE contains the 0.4.0.0 version resource; macOS 0.4.0 bundle launched. 67 tests, formatting, Clippy and cargo deny passed. cargo audit reported four unmaintained-dependency warnings and no vulnerabilities.
 - 2026-12-17T19:03:55+01:00 [CODE] Added editable clip names in Edit and the Move-mode context menu. Names persist independently of the audio path, survive cut/copy, and participate in undo. 67 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T19:01:42+01:00 [CODE] Added a per-track FX menu for three-band EQ, compressor and limiter. Track processing runs on the summed clips before master dynamics. 66 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:56:04+01:00 [CODE] Unified mixer and effect faders. The grabbed clip now floats and tilts with pointer velocity while the flat outline shows the actual destination. 64 tests passed; macOS startup and Windows cross-build verified.

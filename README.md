@@ -6,6 +6,14 @@ WaveRust is a native Rust editor for arranging songs and audio files. It support
 
 The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
+## WaveRust 0.4.0
+
+- Arrange sets up to two hours long with up to eight hours of source audio per project.
+- Stretch and pitch clips, fade selected ranges, and crossfade across tracks.
+- Use three-band EQ, compression and limiting per track. Master compression and limiting also work across the whole mix.
+- Rename individual clips, choose beat or bar snapping independently of clip-edge snapping, and adjust an existing fade at its handle.
+- The release includes the new icon and splash screen, consistent faders and optional interface motion.
+
 ## Make a remix
 
 1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
