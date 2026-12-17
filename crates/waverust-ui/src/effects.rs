@@ -1,3 +1,4 @@
+use crate::widgets::control_feedback;
 use eframe::egui;
 use waverust_app::{Studio, effects::EffectEdit};
 use waverust_core::ClipId;
@@ -43,6 +44,8 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                 .suffix(" dB")
                 .text("Clip gain"),
         );
+        let accent = ui.visuals().selection.stroke.color;
+        control_feedback(ui, &gain, accent);
         let mut changed = gain.changed();
         let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
         changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
@@ -72,6 +75,7 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
             let noise = ui.add(
                 egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0).text("Noise reduction"),
             );
+            control_feedback(ui, &noise, accent);
             if noise.changed() {
                 changed = true;
                 gesture =
@@ -112,6 +116,7 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                         .suffix(" dB")
                         .text(label),
                 );
+                control_feedback(ui, &band, accent);
                 if band.changed() {
                     changed = true;
                     gesture = (band.dragged() || band.drag_stopped())

@@ -23,6 +23,9 @@ In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the pl
 
 Projects created with the older Beat Maker workspace still open: their pattern data and any audio tracks placed from the pattern are preserved and editable as ordinary clips on the timeline.
 
+Use **Settings → Interface animations** to turn off animated transitions and feedback.
+The timeline cursor, selection boundaries and drag targets always follow the current edit position.
+
 Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header. Muted tracks and tracks excluded by solo appear gray. Explicit mute still applies to soloed tracks.
 
 Projects refer to audio files at their original paths. Keep the source files in place when reopening a project. Each file and the arrangement are limited to 120 minutes. A project can load up to eight hours of source audio in total. Tempo detection estimates a steady beat across up to two minutes, then refines the period between analysis steps to reduce grid drift. Changing project BPM moves the grid. To match a clip to a different tempo, use Stretch and pitch.

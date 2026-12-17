@@ -14,7 +14,9 @@ use eframe::egui::{self, Context, Frame, Margin};
 use file_drop::FileDrop;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use theme::Palette;
+use theme::{MOTION_SECONDS, Palette};
+
+const SPLASH_DURATION: Duration = Duration::from_millis(650);
 use waverust_app::{RepaintNotifier, Studio};
 
 struct EguiNotifier(Context);
@@ -29,6 +31,7 @@ pub struct WaveRustApp {
     pub studio: Studio,
     logo: Option<egui::TextureHandle>,
     splash_until: Option<Instant>,
+    editor_opened_at: Option<Instant>,
     dialogs: RfdDialogs,
     spectrogram: spectrogram::SpectrogramView,
 }
@@ -53,7 +56,8 @@ impl WaveRustApp {
         Self {
             studio,
             logo,
-            splash_until: Some(Instant::now() + Duration::from_millis(650)),
+            splash_until: Some(Instant::now() + SPLASH_DURATION),
+            editor_opened_at: None,
             dialogs: RfdDialogs,
             spectrogram: Default::default(),
         }
@@ -64,11 +68,23 @@ impl WaveRustApp {
             return false;
         };
         let remaining = until.saturating_duration_since(Instant::now());
+        let motion = self.studio.preferences.animations;
         if dismiss || remaining.is_zero() {
             self.splash_until = None;
+            self.editor_opened_at = (motion && !dismiss).then(Instant::now);
             return false;
         }
         ctx.request_repaint_after(remaining);
+        let age = SPLASH_DURATION.saturating_sub(remaining).as_secs_f32();
+        let entrance = if motion {
+            (age / MOTION_SECONDS).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let opacity = egui::emath::easing::quadratic_out(entrance);
+        if entrance < 1.0 {
+            ctx.request_repaint();
+        }
         let (background, foreground) =
             if self.studio.preferences.theme == waverust_core::Theme::Dark {
                 (
@@ -86,7 +102,11 @@ impl WaveRustApp {
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
                     let logo_height = if self.logo.is_some() { 136.0 } else { 0.0 };
-                    ui.add_space(((ui.available_height() - logo_height - 44.0) / 2.0).max(0.0));
+                    ui.add_space(
+                        ((ui.available_height() - logo_height - 44.0) / 2.0).max(0.0)
+                            + 8.0 * (1.0 - opacity),
+                    );
+                    ui.multiply_opacity(opacity);
                     if let Some(logo) = &self.logo {
                         ui.image((logo.id(), egui::vec2(128.0, 128.0)));
                         ui.add_space(8.0);
@@ -150,7 +170,20 @@ impl eframe::App for WaveRustApp {
             };
             ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(frame_theme));
         }
-        palette.apply(ctx);
+        let motion = self.studio.preferences.animations;
+        palette.apply(ctx, motion);
+        let editor_opacity = if let Some(started) = self.editor_opened_at {
+            let progress = started.elapsed().as_secs_f32() / MOTION_SECONDS;
+            if motion && progress < 1.0 {
+                ctx.request_repaint();
+                0.72 + 0.28 * egui::emath::easing::quadratic_out(progress)
+            } else {
+                self.editor_opened_at = None;
+                1.0
+            }
+        } else {
+            1.0
+        };
 
         toolbar::command_bars(
             &mut self.studio,
@@ -163,6 +196,8 @@ impl eframe::App for WaveRustApp {
             let peak = 20.0 * wav.peak.log10();
             let mut decision = None;
             egui::Window::new("WAV export clipping")
+                .fade_in(motion)
+                .fade_out(motion)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
@@ -194,10 +229,12 @@ impl eframe::App for WaveRustApp {
                     .inner_margin(Margin::same(0)),
             )
             .show(ctx, |ui| {
+                ui.multiply_opacity(editor_opacity);
                 timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
             });
 
-        self.spectrogram.show(ctx, &mut self.studio.spectrogram);
+        self.spectrogram
+            .show(ctx, &mut self.studio.spectrogram, motion);
         if self.studio.settings {
             settings::settings_panel(&mut self.studio, ctx);
         }
@@ -239,7 +276,8 @@ mod tests {
     fn splash_draws_then_yields_to_the_editor() {
         let ctx = Context::default();
         let mut app = WaveRustApp::new(&ctx);
-        app.splash_until = Some(Instant::now() + Duration::from_secs(30));
+        app.studio.preferences.animations = true;
+        app.splash_until = Some(Instant::now() + SPLASH_DURATION / 2);
         let input = || egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -258,5 +296,11 @@ mod tests {
         app.splash_until = Some(Instant::now() + Duration::from_secs(30));
         let _ = ctx.run(input(), |ctx| assert!(!app.show_splash(ctx, true)));
         assert!(app.splash_until.is_none());
+        assert!(app.editor_opened_at.is_none());
+
+        app.studio.preferences.animations = false;
+        app.splash_until = Some(Instant::now() + SPLASH_DURATION);
+        let _ = ctx.run(input(), |ctx| assert!(app.show_splash(ctx, false)));
+        assert!(app.editor_opened_at.is_none());
     }
 }

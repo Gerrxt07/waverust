@@ -16,6 +16,7 @@ impl SpectrogramView {
         &mut self,
         ctx: &Context,
         source: &mut Option<Arc<waverust_app::spectrogram::Spectrogram>>,
+        animations: bool,
     ) {
         let Some(data) = source else {
             self.texture = None;
@@ -45,6 +46,8 @@ impl SpectrogramView {
         };
         let mut open = true;
         egui::Window::new("Source spectrogram")
+            .fade_in(animations)
+            .fade_out(animations)
             .open(&mut open)
             .default_width(680.0)
             .show(ctx, |ui| {

@@ -22,10 +22,17 @@ pub fn color(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
+pub const MOTION_SECONDS: f32 = 0.14;
+
 /// A 0..1 animation amount, or the static value when interface animation is disabled.
 pub fn animate(ctx: &Context, id: egui::Id, value: bool, enabled: bool) -> f32 {
     if enabled {
-        ctx.animate_bool_with_time(id, value, 0.12)
+        ctx.animate_bool_with_time_and_easing(
+            id,
+            value,
+            MOTION_SECONDS,
+            egui::emath::easing::quadratic_out,
+        )
     } else if value {
         1.0
     } else {
@@ -153,9 +160,13 @@ impl Palette {
     }
 
     /// Applies the palette and Transit's application-chrome metrics to the context.
-    pub fn apply(&self, ctx: &Context) {
+    pub fn apply(&self, ctx: &Context, animations: bool) {
+        if (ctx.style().animation_time > 0.0) != animations {
+            ctx.clear_animations();
+        }
         ctx.set_visuals(self.visuals());
         ctx.style_mut(|st| {
+            st.animation_time = if animations { MOTION_SECONDS } else { 0.0 };
             st.spacing.item_spacing = vec2(SPACE, SPACE / 2.0);
             st.spacing.button_padding = vec2(12.0, 4.0);
             st.spacing.interact_size.y = CONTROL_H;
@@ -226,5 +237,41 @@ fn contrast_ink(bg: Color32) -> Color32 {
         Color32::from_rgb(24, 31, 43)
     } else {
         Color32::WHITE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_motion_settles_native_and_custom_transitions_immediately() {
+        let ctx = Context::default();
+        let palette = Palette::new(&Preferences::default());
+        let id = egui::Id::new("test_motion");
+        let run = |time, motion, active| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ctx| {
+                    palette.apply(ctx, motion);
+                    let custom = animate(ctx, id, active, motion);
+                    let native = ctx.animate_bool(id.with("native"), active);
+                    if motion && active {
+                        assert!(custom > 0.0 && custom < 1.0);
+                        assert!(native > 0.0 && native < 1.0);
+                    } else {
+                        assert_eq!(custom, f32::from(active));
+                        assert_eq!(native, f32::from(active));
+                    }
+                },
+            );
+        };
+        run(0.0, true, false);
+        run(0.016, true, true);
+        run(0.032, false, true);
+        run(0.048, false, false);
     }
 }

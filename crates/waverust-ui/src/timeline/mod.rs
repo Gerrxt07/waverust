@@ -9,7 +9,7 @@ use crate::{
         grid::{TimelineAxis, paint_lane_grid, paint_timeline_grid, time},
         waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, fade_handles, paint_clip},
     },
-    widgets::mini_badge,
+    widgets::{control_feedback, mini_badge},
 };
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense,
@@ -599,6 +599,7 @@ pub fn arrangement(
                         .show_value(false),
                 );
                 let mut gesture = None;
+                control_feedback(&gain_ui, &gain_response, palette.accent);
                 if gain_response.changed() {
                     gesture = (gain_response.dragged() || gain_response.drag_stopped()).then_some(Gesture::TrackGain(track_id));
                     gain = 10.0_f32.powf(gain_db / 20.0);
@@ -653,6 +654,7 @@ pub fn arrangement(
                 pan_ui.label("Pan");
                 let pan_response = pan_ui.add_enabled(!pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
                     .on_hover_text("Stereo balance · left / center / right");
+                control_feedback(&pan_ui, &pan_response, palette.accent);
                 if pan_response.changed() {
                     changed = true;
                     gesture = (pan_response.dragged() || pan_response.drag_stopped()).then_some(Gesture::TrackPan(track_id));
@@ -761,10 +763,25 @@ pub fn arrangement(
                     let response = response.on_hover_text(
                         "Drag to move · Drag a corner handle for fades · Shift-click to group · Alt-drag for free placement",
                     );
-                    if response.hovered()
-                        && let Some(hover) = response.hover_pos()
-                    {
-                        if fade_zone(shown, bounds, handles, hover).is_some() {
+                    control_feedback(ui, &response, palette.accent);
+                    let hover_handle = response.hover_pos().and_then(|hover| fade_zone(shown, bounds, handles, hover));
+                    for (handle, side) in handles.into_iter().zip([FadeSide::In, FadeSide::Out]) {
+                        let amount = animate(
+                            ui.ctx(),
+                            response.id.with(("fade_highlight", side == FadeSide::Out)),
+                            response.hovered() && hover_handle == Some(side)
+                                || studio.fade_drag.is_some_and(|(id, active, _)| id == clip.id && active == side),
+                            prefs_anim,
+                        );
+                        if amount > 0.0 && shown.contains(handle) {
+                            painter.with_clip_rect(shown).circle_stroke(
+                                handle, 4.0 + amount * 2.0,
+                                Stroke::new(1.0_f32, palette.accent.gamma_multiply(amount)),
+                            );
+                        }
+                    }
+                    if response.hovered() {
+                        if hover_handle.is_some() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                         } else if prefs_drag_drop {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -911,6 +928,7 @@ pub fn arrangement(
                     .button
                     .lerp_to_gamma(palette.elevated, hover_amount),
             );
+            control_feedback(ui, &plus_response, palette.accent);
             painter.text(
                 pos2(plus_rect.left() + 10.0, plus_rect.center().y),
                 Align2::LEFT_CENTER,
@@ -1156,13 +1174,14 @@ pub fn arrangement(
                 }
             }
 
-            // Time range overlay.
+            // Time range overlay. Only the highlight eases, never the selected frame edges.
+            let selecting = animate(ui.ctx(), ui.id().with("range_selecting"), drag_range.is_some(), prefs_anim);
             if let Some((a, b)) = drag_range.or(studio.range) {
                 let from = a.min(b);
                 let to = a.max(b);
                 let left = x_for_frame(from);
                 let right = x_for_frame(to);
-                let shade = palette.accent.gamma_multiply(0.20);
+                let shade = palette.accent.gamma_multiply(0.20 + 0.10 * selecting);
                 let top = rows_top
                     + range_row.unwrap_or_else(|| studio.active_track_index()) as f32 * ROW;
                 let bracket = Rect::from_min_max(
@@ -1201,9 +1220,16 @@ pub fn arrangement(
             }
 
             // Playhead line across the scrolling rows.
+            let playing = animate(ui.ctx(), ui.id().with("playhead_running"), studio.playing, prefs_anim);
             let cursor_x = x_for_frame(studio.cursor);
             if (x..=full.right()).contains(&cursor_x) {
                 let bottom = (rows_bottom.max(new_track_top + ROW)).min(rect.bottom());
+                if playing > 0.0 {
+                    painter.line_segment(
+                        [pos2(cursor_x, rows_top), pos2(cursor_x, bottom)],
+                        Stroke::new(5.0_f32, palette.playhead.gamma_multiply(0.20 * playing)),
+                    );
+                }
                 painter.line_segment(
                     [pos2(cursor_x, rows_top), pos2(cursor_x, bottom)],
                     Stroke::new(1.5_f32, palette.playhead),

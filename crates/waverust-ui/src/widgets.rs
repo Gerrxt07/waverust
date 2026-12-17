@@ -1,8 +1,37 @@
-use crate::theme::{Palette, RADIUS, RADIUS_SM};
+use crate::theme::{Palette, RADIUS, RADIUS_SM, animate};
 use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Rect, Response, RichText, Sense,
-    Stroke, Ui, vec2,
+    Stroke, StrokeKind, Ui, vec2,
 };
+
+/// Draw feedback inside the existing hitbox of a native or custom control.
+pub fn control_feedback(ui: &Ui, response: &Response, accent: Color32) {
+    if !response.enabled() || !ui.is_rect_visible(response.rect) {
+        return;
+    }
+    let motion = ui.style().animation_time > 0.0;
+    let hover = animate(
+        ui.ctx(),
+        response.id.with("hover"),
+        response.hovered() || response.has_focus(),
+        motion,
+    );
+    let press = animate(
+        ui.ctx(),
+        response.id.with("press"),
+        response.is_pointer_button_down_on(),
+        motion,
+    );
+    let strength = (0.32 * hover + 0.52 * press).min(1.0);
+    if strength > 0.0 {
+        ui.painter().rect_stroke(
+            response.rect,
+            CornerRadius::same(4),
+            Stroke::new(1.0_f32, accent.gamma_multiply(strength)),
+            StrokeKind::Inside,
+        );
+    }
+}
 
 /// Applies the inset field look to widgets added inside `ui`.
 pub fn field_style(ui: &mut Ui, palette: &Palette) {
@@ -30,35 +59,42 @@ pub fn field<R>(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui) -> R) 
 
 /// Transit-style 14 px checkbox: inset box with a hairline edge off, accent fill on.
 pub fn checkbox(ui: &mut Ui, palette: &Palette, checked: &mut bool, label: &str) -> Response {
-    let on = *checked;
-    ui.scope(|ui| {
-        ui.spacing_mut().icon_width = 14.0;
-        ui.spacing_mut().icon_width_inner = 7.0;
-        ui.spacing_mut().interact_size.y = 20.0;
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.visuals_mut().override_text_color = Some(palette.text);
-        let v = ui.visuals_mut();
-        for w in [
-            &mut v.widgets.inactive,
-            &mut v.widgets.hovered,
-            &mut v.widgets.active,
-        ] {
-            w.bg_fill = if on { palette.accent } else { palette.recessed };
-            w.weak_bg_fill = w.bg_fill;
-            w.bg_stroke = if on {
-                Stroke::NONE
-            } else {
-                Stroke::new(1.0_f32, palette.border)
-            };
-            w.fg_stroke = Stroke::new(2.0_f32, palette.elevated);
-            w.corner_radius = CornerRadius::same(3);
-        }
-        ui.add(egui::Checkbox::new(
-            checked,
-            RichText::new(label).size(12.0).color(palette.text),
-        ))
-    })
-    .inner
+    let response = ui
+        .scope(|ui| {
+            let amount = animate(
+                ui.ctx(),
+                ui.id().with("checked"),
+                *checked,
+                ui.style().animation_time > 0.0,
+            );
+            ui.spacing_mut().icon_width = 14.0;
+            ui.spacing_mut().icon_width_inner = 7.0;
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.visuals_mut().override_text_color = Some(palette.text);
+            let v = ui.visuals_mut();
+            for w in [
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+            ] {
+                w.bg_fill = palette.recessed.lerp_to_gamma(palette.accent, amount);
+                w.weak_bg_fill = w.bg_fill;
+                w.bg_stroke = Stroke::new(1.0_f32, palette.border.gamma_multiply(1.0 - amount));
+                w.fg_stroke = Stroke::new(2.0_f32, palette.elevated);
+                w.corner_radius = CornerRadius::same(3);
+            }
+            ui.add(egui::Checkbox::new(
+                checked,
+                RichText::new(label).size(12.0).color(palette.text),
+            ))
+        })
+        .inner;
+    control_feedback(ui, &response, palette.accent);
+    if response.changed() && ui.style().animation_time > 0.0 {
+        ui.ctx().request_repaint();
+    }
+    response
 }
 
 /// Renders a two-option Transit-style recessed segmented switch. Returns `Some(true)` if `second`
@@ -126,10 +162,14 @@ pub fn segmented_pair(
             .corner_radius(CornerRadius::same(RADIUS as u8))
             .min_size(vec2(0.0, 20.0));
 
-            if ui.add(first_btn).clicked() && second_active {
+            let first = ui.add(first_btn);
+            control_feedback(ui, &first, palette.accent);
+            if first.clicked() && second_active {
                 toggled = Some(false);
             }
-            if ui.add(second_btn).clicked() && !second_active {
+            let second = ui.add(second_btn);
+            control_feedback(ui, &second, palette.accent);
+            if second.clicked() && !second_active {
                 toggled = Some(true);
             }
         });
@@ -145,32 +185,34 @@ pub fn mini_badge(
     active_color: Color32,
     hint: &str,
 ) -> Response {
-    let (fill, stroke, text_color) = if active {
-        (
-            active_color,
-            Stroke::new(1.0_f32, active_color),
-            palette.on_color(active_color),
-        )
-    } else {
-        (
-            palette.button,
-            Stroke::new(1.0_f32, palette.hairline),
-            palette.text,
-        )
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().button_padding = vec2(0.0, 0.0);
-        ui.add(
-            egui::Button::new(RichText::new(letter).color(text_color).strong().size(11.0))
-                .small()
-                .min_size(vec2(19.0, 16.0))
-                .fill(fill)
-                .stroke(stroke)
-                .corner_radius(CornerRadius::same(RADIUS_SM as u8)),
-        )
-    })
-    .inner
-    .on_hover_text(hint)
+    let response = ui
+        .scope(|ui| {
+            let amount = animate(
+                ui.ctx(),
+                ui.id().with("active"),
+                active,
+                ui.style().animation_time > 0.0,
+            );
+            let fill = palette.button.lerp_to_gamma(active_color, amount);
+            let stroke = Stroke::new(
+                1.0_f32,
+                palette.hairline.lerp_to_gamma(active_color, amount),
+            );
+            let text_color = palette.on_color(fill);
+            ui.spacing_mut().button_padding = vec2(0.0, 0.0);
+            ui.add(
+                egui::Button::new(RichText::new(letter).color(text_color).strong().size(11.0))
+                    .small()
+                    .min_size(vec2(19.0, 16.0))
+                    .fill(fill)
+                    .stroke(stroke)
+                    .corner_radius(CornerRadius::same(RADIUS_SM as u8)),
+            )
+        })
+        .inner
+        .on_hover_text(hint);
+    control_feedback(ui, &response, active_color);
+    response
 }
 
 /// Hairline vertical divider for transport/readout capsules.
@@ -197,24 +239,39 @@ pub fn transport_button(
     hint: &str,
 ) -> Response {
     let (rect, response) = ui.allocate_exact_size(vec2(34.0, 28.0), Sense::click());
-    let fill = if active {
-        palette.accent.gamma_multiply(0.35)
-    } else if response.hovered() {
-        palette.elevated
-    } else {
-        palette.button
-    };
+    let motion = ui.style().animation_time > 0.0;
+    let hover = animate(
+        ui.ctx(),
+        response.id.with("transport_hover"),
+        response.hovered(),
+        motion,
+    );
+    let press = animate(
+        ui.ctx(),
+        response.id.with("transport_press"),
+        response.is_pointer_button_down_on(),
+        motion,
+    );
+    let playing = animate(
+        ui.ctx(),
+        response.id.with("transport_playing"),
+        active,
+        motion,
+    );
+    let fill = palette
+        .button
+        .lerp_to_gamma(palette.elevated, hover)
+        .lerp_to_gamma(palette.panel.lerp_to_gamma(palette.accent, 0.38), playing)
+        .lerp_to_gamma(palette.accent, 0.23 * press);
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(RADIUS as u8), fill);
     let at = rect.center();
+    let scale = if motion { 1.0 - 0.09 * press } else { 1.0 };
+    let point = |x, y| at + vec2(x, y) * scale;
     match icon {
         TransportIcon::Play => {
             painter.add(egui::Shape::convex_polygon(
-                vec![
-                    at + vec2(-4.0, -6.0),
-                    at + vec2(6.0, 0.0),
-                    at + vec2(-4.0, 6.0),
-                ],
+                vec![point(-4.0, -6.0), point(6.0, 0.0), point(-4.0, 6.0)],
                 palette.accent,
                 Stroke::NONE,
             ));
@@ -222,16 +279,21 @@ pub fn transport_button(
         TransportIcon::Pause => {
             for x in [-4.5, 1.5] {
                 painter.rect_filled(
-                    Rect::from_min_size(at + vec2(x, -6.0), vec2(2.5, 12.0)),
+                    Rect::from_min_size(point(x, -6.0), vec2(2.5, 12.0) * scale),
                     1,
                     palette.text,
                 );
             }
         }
         TransportIcon::Stop => {
-            painter.rect_filled(Rect::from_center_size(at, vec2(9.5, 9.5)), 1, palette.text);
+            painter.rect_filled(
+                Rect::from_center_size(at, vec2(9.5, 9.5) * scale),
+                1,
+                palette.text,
+            );
         }
     }
+    control_feedback(ui, &response, palette.accent);
     response.on_hover_text(hint)
 }
 

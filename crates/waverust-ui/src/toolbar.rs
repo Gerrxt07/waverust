@@ -1,7 +1,7 @@
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{TransportIcon, capsule_divider, field, readout, transport_button},
+    widgets::{TransportIcon, capsule_divider, control_feedback, field, readout, transport_button},
 };
 use eframe::egui::{
     self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
@@ -36,6 +36,7 @@ fn menu_choice(
             .corner_radius(CornerRadius::same(RADIUS as u8))
             .min_size(vec2(190.0, 22.0)),
     );
+    control_feedback(ui, &response, palette.accent);
     if response.clicked() {
         *command = Some(action);
         ui.close();
@@ -137,18 +138,22 @@ pub fn command_bars(
                     ui.visuals_mut().widgets.hovered.weak_bg_fill = palette.button;
                     ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
                     for &(label, actions) in menus {
-                        ui.menu_button(RichText::new(label).size(12.0).color(palette.text), |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for &action in actions {
-                                menu_choice(ui, studio, palette, action, command);
-                            }
-                            if label == "Tracks" {
-                                ui.separator();
-                                track_options(ui, studio);
-                            } else if label == "Tools" {
-                                clip_effects_menu(ui, studio);
-                            }
-                        });
+                        let menu = ui.menu_button(
+                            RichText::new(label).size(12.0).color(palette.text),
+                            |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for &action in actions {
+                                    menu_choice(ui, studio, palette, action, command);
+                                }
+                                if label == "Tracks" {
+                                    ui.separator();
+                                    track_options(ui, studio);
+                                } else if label == "Tools" {
+                                    clip_effects_menu(ui, studio);
+                                }
+                            },
+                        );
+                        control_feedback(ui, &menu.response, accent);
                     }
                     // Settings sits in the top menu bar beside Tracks, Tools and Analyze.
                     let settings = ui.add(
@@ -167,6 +172,7 @@ pub fn command_bars(
                         .stroke(Stroke::NONE)
                         .corner_radius(CornerRadius::same(RADIUS as u8)),
                     );
+                    control_feedback(ui, &settings, accent);
                     if settings.clicked() {
                         *command = Some(Action::Settings);
                     }
@@ -259,6 +265,7 @@ pub fn command_bars(
                                 .suffix(" BPM"),
                         )
                         .on_hover_text("Project tempo · click to enter an exact BPM");
+                    control_feedback(ui, &response, palette.accent);
                     if response.changed() {
                         studio.store_grouped_undo(
                             (response.dragged() || response.drag_stopped())
@@ -417,12 +424,17 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                 if let Some(progress) = &studio.job_progress {
                     ui.add_sized(
                         [92.0, 14.0],
-                        egui::ProgressBar::new(progress.fraction()).show_percentage(),
+                        egui::ProgressBar::new(progress.fraction())
+                            .fill(palette.panel.lerp_to_gamma(palette.accent, 0.55))
+                            .animate(studio.preferences.animations)
+                            .show_percentage(),
                     );
-                    if ui.small_button("Cancel").clicked() {
+                    let cancel = ui.small_button("Cancel");
+                    control_feedback(ui, &cancel, palette.accent);
+                    if cancel.clicked() {
                         progress.cancel();
                     }
-                } else if studio.pending.is_some() {
+                } else if studio.pending.is_some() && studio.preferences.animations {
                     ui.spinner();
                 }
                 if let Some((from, to)) = studio.range {
@@ -474,11 +486,13 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                             .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let emphasis =
+                            status_emphasis(ui, &studio.status, studio.preferences.animations);
                         ui.add(
                             egui::Label::new(
                                 RichText::new(&studio.status)
                                     .size(11.5)
-                                    .color(palette.muted),
+                                    .color(palette.muted.lerp_to_gamma(palette.text, emphasis)),
                             )
                             .truncate(),
                         )
@@ -487,4 +501,27 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                 });
             });
         });
+}
+
+fn status_emphasis(ui: &Ui, status: &str, motion: bool) -> f32 {
+    let now = ui.input(|input| input.time);
+    let id = ui.id().with("status_emphasis");
+    let started = ui.data_mut(|data| {
+        let state = data
+            .get_temp_mut_or_insert_with::<(String, Option<f64>)>(id, || (status.to_owned(), None));
+        if state.0 != status {
+            status.clone_into(&mut state.0);
+            state.1 = motion.then_some(now);
+        }
+        if !motion {
+            state.1 = None;
+        }
+        state.1
+    });
+    let Some(started) = started else { return 0.0 };
+    let remaining = (1.0 - (now - started) as f32 / 0.32).clamp(0.0, 1.0);
+    if remaining > 0.0 {
+        ui.ctx().request_repaint();
+    }
+    remaining * remaining
 }

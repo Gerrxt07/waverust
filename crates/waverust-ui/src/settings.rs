@@ -12,6 +12,8 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
     let mut open = studio.settings;
     let mut changed = false;
     egui::Window::new("Settings")
+        .fade_in(studio.preferences.animations)
+        .fade_out(studio.preferences.animations)
         .open(&mut open)
         .default_width(440.0)
         .show(ctx, |ui| {
@@ -208,6 +210,7 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                             &mut studio.preferences.animations,
                             "Interface animations",
                         )
+                        .on_hover_text("Animate transitions, controls and status feedback throughout WaveRust.")
                         .changed();
                     });
 
