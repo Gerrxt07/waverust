@@ -8,7 +8,7 @@ use crate::{
         grid::{TimelineAxis, paint_lane_grid, paint_timeline_grid, time},
         waveform::{CLIP_HEADER_HEIGHT, ClipAppearance, paint_clip},
     },
-    widgets::{field, mini_badge},
+    widgets::mini_badge,
 };
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, Rect, RichText, Sense,
@@ -535,7 +535,7 @@ pub fn arrangement(
                     remove_track = Some(row);
                 }
 
-                // Subtitle and gain readout.
+                // Track status.
                 let tag = if mute {
                     "Muted".to_string()
                 } else if !audible {
@@ -552,9 +552,11 @@ pub fn arrangement(
                     FontId::proportional(10.5),
                     palette.muted,
                 );
+                let color_row_height = 18.0;
+                let color_row_top = header.top() + 44.0;
                 let gain_rect = Rect::from_min_size(
-                    pos2(header.right() - 76.0, header.top() + 22.0),
-                    vec2(68.0, 17.0),
+                    pos2(header.left() + 12.0, color_row_top + color_row_height + 3.0),
+                    vec2(HEADER - 24.0, 20.0),
                 );
                 let mut gain_ui = ui.new_child(
                     UiBuilder::new()
@@ -562,24 +564,33 @@ pub fn arrangement(
                         .max_rect(gain_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                gain_ui.spacing_mut().interact_size.y = 16.0;
-                field(&mut gain_ui, &palette, |ui| {
-                    changed |= ui
-                        .add_enabled(
-                            !pending,
-                            egui::DragValue::new(&mut gain)
-                                .range(0.0..=2.0)
-                                .speed(0.01)
-                                .fixed_decimals(2)
-                                .prefix("Gain "),
-                        )
-                        .changed();
-                });
+                gain_ui.spacing_mut().interact_size.y = 18.0;
+                gain_ui.spacing_mut().slider_width = 92.0;
+                let mut gain_db = if gain == 0.0 { -20.0 } else { 20.0 * gain.log10() };
+                gain_ui.label(RichText::new("Gain").size(10.5).color(palette.muted));
+                let gain_response = gain_ui.add_enabled(
+                    !pending,
+                    egui::Slider::new(&mut gain_db, -20.0..=20.0)
+                        .step_by(1.0)
+                        .clamping(egui::SliderClamping::Edits)
+                        .show_value(false),
+                );
+                if gain_response.changed() {
+                    gain = 10.0_f32.powf(gain_db / 20.0);
+                    changed = true;
+                }
+                let gain_text = if gain == 0.0 {
+                    "−∞ dB".to_owned()
+                } else {
+                    format!("{:+.0} dB", 20.0 * gain.log10())
+                };
+                gain_response.on_hover_text(format!("Track gain: {gain_text}"));
+                gain_ui.label(RichText::new(gain_text).monospace().size(10.5));
 
                 // Track and waveform color pickers.
                 let color_rect = Rect::from_min_size(
-                    pos2(header.left() + 12.0, header.top() + 44.0),
-                    vec2(HEADER - 24.0, 18.0),
+                    pos2(header.left() + 12.0, color_row_top),
+                    vec2(HEADER - 24.0, color_row_height),
                 );
                 let mut color_ui = ui.new_child(
                     UiBuilder::new()
@@ -587,6 +598,7 @@ pub fn arrangement(
                         .max_rect(color_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
+                color_ui.spacing_mut().interact_size.y = color_row_height;
                 color_ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
                 changed |= color_ui
                     .add_enabled_ui(!pending, |ui| {

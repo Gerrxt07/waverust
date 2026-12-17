@@ -95,9 +95,9 @@
 - [ ] Add a live master output meter.
 - [ ] Clearly display clipping and peak levels.
 - [ ] Measure clipping before applying final output clamping.
-- [ ] Replace track gain controls with volume sliders ranging from −20 dB to +20 dB.
-- [ ] Use discrete decibel steps and display the current value.
-- [ ] Update project validation to support the new gain range.
+- [x] Replace track gain controls with volume sliders ranging from −20 dB to +20 dB.
+- [x] Use discrete decibel steps and display the current value.
+- [x] Update project validation to support the new gain range.
 - [ ] Add live per-track level meters.
 - [ ] Add stereo panning controls.
 - [ ] Add individual clip gain controls.

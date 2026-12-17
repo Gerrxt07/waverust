@@ -429,7 +429,7 @@ impl Session {
             && self.anchor <= MAX_FRAMES
             && self.pattern.valid(audio)
             && self.tracks.iter().all(|track| {
-                (0.0..=2.0).contains(&track.gain)
+                (0.0..=10.0).contains(&track.gain)
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
                             && clip.fade_in <= clip.length
