@@ -1,6 +1,6 @@
 # WaveRust
 
-![WaveRust logo](assets/waverust.png)
+<img src="assets/waverust.png" width="160" height="160" alt="WaveRust logo">
 
 WaveRust is a native Rust editor for arranging songs and audio files. It supports Apple Silicon macOS and 64-bit Windows.
 

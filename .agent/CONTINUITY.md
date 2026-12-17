@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-17T18:41:14+01:00 [CODE] Replaced the WaveRust logo with an orange and black waveform mark. Regenerated Windows icons and the macOS bundle. 60 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:38:18+01:00 [CODE] Added optional master compression and sample-peak limiting in playback and WAV export, independent grid and clip-edge snapping in Tracks, editable fade endpoints, and folded Transport commands into Tracks. 60 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:28:04+01:00 [CODE] Added linear fade-in and fade-out over a selected time range on the current track. Ramps persist across clip splits and project reload. 58 tests passed; macOS startup and Windows cross-build verified.
 - 2026-12-17T18:24:03+01:00 [CODE] Raised arrangement and per-file limits to 120 minutes and project source audio to eight hours. Added offline stretch/pitch to a new WAV, three-band clip EQ, and cross-track pair fades. 57 tests passed; macOS startup and Windows cross-build verified. Real-track listening and Windows runtime remain unverified.
