@@ -159,17 +159,18 @@ pub fn arrangement(
         &studio.session,
         &palette,
     );
+    let ruler_painter = root_painter.with_clip_rect(ruler);
     let cursor_x_root = x_for_frame(studio.cursor);
     if (x..=full.right()).contains(&cursor_x_root) {
         let cursor_color = palette.playhead;
-        root_painter.line_segment(
+        ruler_painter.line_segment(
             [
                 pos2(cursor_x_root, ruler.top() + 8.0),
                 pos2(cursor_x_root, ruler.bottom()),
             ],
             Stroke::new(1.5_f32, cursor_color),
         );
-        root_painter.add(egui::Shape::convex_polygon(
+        ruler_painter.add(egui::Shape::convex_polygon(
             vec![
                 pos2(cursor_x_root - 5.0, ruler.top() + 2.0),
                 pos2(cursor_x_root + 5.0, ruler.top() + 2.0),
@@ -277,11 +278,6 @@ pub fn arrangement(
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
                 let track = &studio.session.tracks[row];
                 let audible = track.is_audible(solo_active);
-                let tint = if audible {
-                    color(track.color)
-                } else {
-                    palette.inactive_track()
-                };
                 let ground = if audible {
                     palette.lane(row)
                 } else {
@@ -289,16 +285,17 @@ pub fn arrangement(
                         .lane(row)
                         .lerp_to_gamma(palette.inactive_track(), 0.16)
                 };
-                painter.rect_filled(lane, 0, ground);
-                if audible && studio.is_track_selected(track.id) {
-                    let amount = animate(
-                        ui.ctx(),
-                        ui.id().with(("track_lane_active", track.id)),
-                        true,
-                        prefs_anim,
-                    );
-                    painter.rect_filled(lane, 0, tint.gamma_multiply(0.05 * amount));
-                }
+                let selection = animate(
+                    ui.ctx(),
+                    ui.id().with(("track_lane_active", track.id)),
+                    studio.is_track_selected(track.id),
+                    prefs_anim,
+                );
+                painter.rect_filled(
+                    lane,
+                    0,
+                    ground.lerp_to_gamma(palette.accent, 0.10 * selection),
+                );
                 painter.line_segment(
                     [lane.left_bottom(), lane.right_bottom()],
                     Stroke::new(1.0_f32, palette.hairline),
@@ -516,13 +513,20 @@ pub fn arrangement(
                         Sense::click(),
                     )
                     .on_hover_text("Remove track");
+                if remove_response.hovered() && !pending {
+                    painter.rect_filled(
+                        remove_rect,
+                        CornerRadius::same(3),
+                        palette.mute,
+                    );
+                }
                 painter.text(
                     remove_rect.center(),
                     Align2::CENTER_CENTER,
                     "×",
                     FontId::proportional(13.0),
-                    if remove_response.hovered() {
-                        palette.text
+                    if remove_response.hovered() && !pending {
+                        palette.on_color(palette.mute)
                     } else {
                         palette.muted
                     },
@@ -535,7 +539,7 @@ pub fn arrangement(
                 let tag = if mute {
                     "Muted".to_string()
                 } else if !audible {
-                    "Dimmed".to_string()
+                    "Excluded by solo".to_string()
                 } else if clip_count == 1 {
                     "1 clip".to_string()
                 } else {
@@ -788,34 +792,41 @@ pub fn arrangement(
                 new_hover,
                 prefs_anim,
             );
-            let card = new_track_lane.shrink2(vec2(4.0, 4.0));
-            painter.rect_filled(
-                card,
-                CornerRadius::same(4),
-                palette
-                    .recessed
-                    .lerp_to_gamma(palette.accent, 0.18 * new_amount),
+            let card = Rect::from_min_max(
+                pos2(new_track_lane.left() + 4.0, new_track_top + 8.0),
+                pos2(new_track_lane.right() - 8.0, new_track_top + 8.0 + ADD_BTN_H),
             );
-            painter.rect_stroke(
-                card,
-                CornerRadius::same(4),
-                Stroke::new(
-                    if new_amount > 0.4 { 1.5_f32 } else { 1.0_f32 },
-                    palette.hairline.lerp_to_gamma(palette.accent, new_amount),
-                ),
-                StrokeKind::Inside,
-            );
-            painter.text(
-                card.center(),
-                Align2::CENTER_CENTER,
-                if new_hover {
-                    "Release to create a new track"
-                } else {
-                    "Drop audio or drag a clip here for a new track"
-                },
-                FontId::proportional(11.5),
-                palette.muted.lerp_to_gamma(palette.text, new_amount),
-            );
+            if drop_enabled && card.width() > 0.0 {
+                painter.rect_filled(
+                    card,
+                    CornerRadius::same(4),
+                    palette
+                        .recessed
+                        .lerp_to_gamma(palette.accent, 0.18 * new_amount),
+                );
+                painter.rect_stroke(
+                    card,
+                    CornerRadius::same(4),
+                    Stroke::new(
+                        if new_amount > 0.4 { 1.5_f32 } else { 1.0_f32 },
+                        palette.hairline.lerp_to_gamma(palette.accent, new_amount),
+                    ),
+                    StrokeKind::Inside,
+                );
+                painter.with_clip_rect(card).text(
+                    card.center(),
+                    Align2::CENTER_CENTER,
+                    if new_hover {
+                        "Release to create a track"
+                    } else if count == 0 {
+                        "Drop audio here to get started"
+                    } else {
+                        "Drop audio or a clip here"
+                    },
+                    FontId::proportional(11.5),
+                    palette.muted.lerp_to_gamma(palette.text, new_amount),
+                );
+            }
 
             let plus_rect = Rect::from_min_size(
                 pos2(full.left() + 10.0, new_track_top + 8.0),
@@ -844,7 +855,7 @@ pub fn arrangement(
             painter.text(
                 pos2(plus_rect.left() + 10.0, plus_rect.center().y),
                 Align2::LEFT_CENTER,
-                "+ Track",
+                "+ Add track",
                 FontId::proportional(12.0),
                 palette.text,
             );
