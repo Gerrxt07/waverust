@@ -284,6 +284,17 @@ pub fn command_bars(
                 (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
                 |ui| {
                     ui.menu_button("Clip effects", |ui| {
+                        if studio.range.is_some() {
+                            if ui.button("Fade in selection").clicked() {
+                                studio.fade_selection(waverust_app::FadeSide::In);
+                                ui.close();
+                            }
+                            if ui.button("Fade out selection").clicked() {
+                                studio.fade_selection(waverust_app::FadeSide::Out);
+                                ui.close();
+                            }
+                            ui.separator();
+                        }
                         if let Some(id) = effect_clip {
                             crate::effects::menu(ui, studio, id);
                         }

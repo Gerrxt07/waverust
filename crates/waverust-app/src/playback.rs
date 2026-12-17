@@ -192,6 +192,11 @@ impl Studio {
                 clip.path = path;
                 clip.offset = 0;
                 clip.length = length;
+                clip.range_fades = original
+                    .range_fades
+                    .iter()
+                    .filter_map(|fade| fade.rescaled(original.offset, original.length, length))
+                    .collect();
                 clip.fade_in =
                     (original.fade_in as u64 * length as u64 / original.length as u64) as usize;
                 clip.fade_out =

@@ -427,3 +427,65 @@ fn crossfade_two_selected_tracks_as_one_edit() {
     assert_eq!(studio.clip(a).unwrap().fade_out, 0);
     assert_eq!(studio.clip(b).unwrap().fade_in, 0);
 }
+
+#[test]
+fn selection_fade_spans_clips_and_gaps_and_survives_save() -> waverust_audio::Result<()> {
+    use waverust_app::FadeSide;
+
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("Source.wav");
+    let (wav, audio) =
+        storage::codec::prepare_source(&source, 16, |write| write(&[[0.25; 2]; 16]))?;
+    wav.persist_new(&source)?;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.audio.insert(source.clone(), Arc::new(audio));
+    let target = studio.session.add_track("Process".into());
+    let reference = studio.session.add_track("Reference".into());
+    studio
+        .session
+        .insert_clip(target, Clip::new(source.clone(), 0, 3, 5))
+        .unwrap();
+    let mut reversed = Clip::new(source.clone(), 6, 4, 7);
+    reversed.effects.reversed = true;
+    let reversed = studio.session.insert_clip(target, reversed).unwrap();
+    studio
+        .session
+        .insert_clip(reference, Clip::new(source, 0, 0, 13))
+        .unwrap();
+
+    let render = |session: &waverust_core::Session, library: &Library| {
+        let mut out = [[0.0; 2]; 13];
+        Mix::new(session, library).render(0, &mut out);
+        out.map(|frame| frame[0])
+    };
+    let original = render(&studio.session, &studio.audio);
+    studio.track = Some(target);
+    studio.select_range(11, 2);
+    studio.fade_selection(FadeSide::In);
+    let fade_in = render(&studio.session, &studio.audio);
+    assert_eq!(
+        fade_in.map(|sample| sample * 32.0),
+        [
+            16.0, 16.0, 8.0, 9.0, 10.0, 8.0, 12.0, 13.0, 14.0, 15.0, 16.0, 16.0, 16.0
+        ]
+    );
+    studio.undo_or_redo(true);
+    assert_eq!(render(&studio.session, &studio.audio), original);
+    studio.track = Some(target);
+    studio.select_range(2, 11);
+    studio.fade_selection(FadeSide::Out);
+    let fade_out = render(&studio.session, &studio.audio);
+    assert_eq!(
+        fade_out.map(|sample| sample * 32.0),
+        [
+            16.0, 16.0, 16.0, 15.0, 14.0, 8.0, 12.0, 11.0, 10.0, 9.0, 8.0, 16.0, 16.0
+        ]
+    );
+
+    studio.session.split_clip(reversed, 8).unwrap();
+    let project = dir.path().join("Fades.wave");
+    storage::save(&project, &studio.session)?;
+    let (session, library) = storage::open(&project)?;
+    assert_eq!(render(&session, &library), fade_out);
+    Ok(())
+}

@@ -136,6 +136,17 @@ impl Mix {
             } else {
                 Self::read_source(voice, filter, source, samples)?;
             }
+            for fade in &voice.clip.range_fades {
+                let from = fade.start.max(source);
+                let to = fade.end.min(source + samples.len());
+                if from < to {
+                    for (index, frame) in samples[from - source..to - source].iter_mut().enumerate()
+                    {
+                        let gain = fade.gain_at(from + index);
+                        *frame = frame.map(|sample| sample * gain);
+                    }
+                }
+            }
             if effects.reversed {
                 samples.reverse();
             }

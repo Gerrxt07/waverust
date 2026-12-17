@@ -1,7 +1,10 @@
-use crate::{Studio, jobs::Job};
+use crate::{FadeSide, Studio, jobs::Job};
 use std::path::PathBuf;
 use std::sync::Arc;
-use waverust_core::{Clip, ClipEffects, ClipId, model::SPECTRAL_WINDOW};
+use waverust_core::{
+    Clip, ClipEffects, ClipId,
+    model::{RangeFade, SPECTRAL_WINDOW},
+};
 
 pub enum EffectEdit {
     Parameters(ClipEffects),
@@ -102,6 +105,66 @@ impl Studio {
             self.selected = Some(id);
         }
         self.refresh_playing_mix();
+    }
+
+    pub fn fade_selection(&mut self, side: FadeSide) {
+        let Some((from, to)) = self.range.filter(|(from, to)| from < to) else {
+            return;
+        };
+        let Some(track) = self.track.and_then(|id| self.session.track(id)) else {
+            return;
+        };
+        let gain_at = |frame| {
+            if to - from == 1 {
+                return 0.0;
+            }
+            let progress = (frame - from) as f32 / (to - from - 1) as f32;
+            match side {
+                FadeSide::In => progress,
+                FadeSide::Out => 1.0 - progress,
+            }
+        };
+        let fades: Vec<_> = track
+            .clips
+            .iter()
+            .filter_map(|clip| {
+                let start = clip.start.max(from);
+                let end = clip.end().min(to);
+                if start >= end || clip.effects.silent {
+                    return None;
+                }
+                let (start_offset, first_gain, last_gain) = if clip.effects.reversed {
+                    (clip.end() - end, gain_at(end - 1), gain_at(start))
+                } else {
+                    (start - clip.start, gain_at(start), gain_at(end - 1))
+                };
+                let source = clip.offset + start_offset;
+                Some((
+                    clip.id,
+                    RangeFade {
+                        start: source,
+                        end: source + end - start,
+                        first_gain,
+                        last_gain,
+                    },
+                ))
+            })
+            .collect();
+        if fades.is_empty() {
+            self.set_status("Select a range that contains audio on the current track.");
+            return;
+        }
+        self.store_undo();
+        for (id, fade) in fades {
+            if let Some(clip) = self.session.clip_mut(id) {
+                clip.range_fades.push(fade);
+            }
+        }
+        self.refresh_playing_mix();
+        self.set_status(match side {
+            FadeSide::In => "Applied fade in to selection",
+            FadeSide::Out => "Applied fade out to selection",
+        });
     }
 
     pub fn generate_silence(&mut self) {

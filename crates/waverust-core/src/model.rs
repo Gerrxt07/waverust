@@ -207,6 +207,46 @@ impl ClipEffects {
     }
 }
 
+/// Linear gain ramp within a clip's source frames, with an exclusive end.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RangeFade {
+    pub start: usize,
+    pub end: usize,
+    pub first_gain: f32,
+    pub last_gain: f32,
+}
+
+impl RangeFade {
+    pub fn gain_at(&self, frame: usize) -> f32 {
+        let span = (self.end - self.start - 1).max(1);
+        let fraction = (frame - self.start) as f32 / span as f32;
+        self.first_gain + (self.last_gain - self.first_gain) * fraction
+    }
+
+    /// Keep the portion audible in the original clip and scale it to the new source.
+    pub fn rescaled(self, offset: usize, old_length: usize, new_length: usize) -> Option<Self> {
+        let start = self.start.max(offset);
+        let end = self.end.min(offset + old_length);
+        if start >= end {
+            return None;
+        }
+        let scaled = |frame| (frame - offset) as u64 * new_length as u64;
+        Some(Self {
+            start: (scaled(start) / old_length as u64) as usize,
+            end: scaled(end).div_ceil(old_length as u64) as usize,
+            first_gain: self.gain_at(start),
+            last_gain: self.gain_at(end - 1),
+        })
+    }
+
+    fn valid(&self) -> bool {
+        self.start < self.end
+            && self.end <= MAX_FRAMES
+            && (0.0..=1.0).contains(&self.first_gain)
+            && (0.0..=1.0).contains(&self.last_gain)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     #[serde(default)]
@@ -219,6 +259,8 @@ pub struct Clip {
     pub fade_in: usize,
     #[serde(default)]
     pub fade_out: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub range_fades: Vec<RangeFade>,
     #[serde(default)]
     pub effects: ClipEffects,
 }
@@ -233,6 +275,7 @@ impl Clip {
             length,
             fade_in: 0,
             fade_out: 0,
+            range_fades: Vec::new(),
             effects: ClipEffects::default(),
         }
     }
@@ -260,6 +303,7 @@ impl Clip {
                 length,
                 fade_in: fades.0,
                 fade_out: fades.1,
+                range_fades: self.range_fades.clone(),
                 effects: self.effects.clone(),
             }
         })
@@ -295,6 +339,7 @@ impl Clip {
             length: right_length,
             fade_in: 0,
             fade_out: self.fade_out.min(right_length),
+            range_fades: self.range_fades.clone(),
             effects: self.effects.clone(),
         };
         if self.effects.reversed {
@@ -603,6 +648,7 @@ impl Session {
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
                             && clip.effects.valid()
+                            && clip.range_fades.iter().all(RangeFade::valid)
                             && clip.fade_in <= clip.length
                             && clip.fade_out <= clip.length
                             && clip

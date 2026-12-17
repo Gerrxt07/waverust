@@ -83,6 +83,11 @@ clip in place after rendering, keeps its effects and scales its fade handles.
 Undo restores the original clip. The project references the rendered WAV when
 saved, so keep that file with your other sources.
 
+To fade a time selection, use **Select** to mark audio on a track. Then choose
+**Clip effects → Fade in selection** or **Fade out selection**. A single
+linear fade spans the whole selection, even across clips or gaps. Undo
+restores the previous mix.
+
 To crossfade across tracks, overlap the outgoing clip's end with the incoming
 clip's start. Shift-select both and use **Clip effects → Crossfade**.
 WaveRust sets both fade handles to the overlap length. Adjust the handles to
