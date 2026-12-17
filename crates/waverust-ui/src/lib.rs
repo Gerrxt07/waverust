@@ -13,6 +13,7 @@ use dialogs::RfdDialogs;
 use eframe::egui::{self, Context, Frame, Margin};
 use file_drop::FileDrop;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use theme::Palette;
 use waverust_app::{RepaintNotifier, Studio};
 
@@ -27,6 +28,7 @@ impl RepaintNotifier for EguiNotifier {
 pub struct WaveRustApp {
     pub studio: Studio,
     logo: Option<egui::TextureHandle>,
+    splash_until: Option<Instant>,
     dialogs: RfdDialogs,
     spectrogram: spectrogram::SpectrogramView,
 }
@@ -51,9 +53,53 @@ impl WaveRustApp {
         Self {
             studio,
             logo,
+            splash_until: Some(Instant::now() + Duration::from_millis(650)),
             dialogs: RfdDialogs,
             spectrogram: Default::default(),
         }
+    }
+
+    fn show_splash(&mut self, ctx: &Context, dismiss: bool) -> bool {
+        let Some(until) = self.splash_until else {
+            return false;
+        };
+        let remaining = until.saturating_duration_since(Instant::now());
+        if dismiss || remaining.is_zero() {
+            self.splash_until = None;
+            return false;
+        }
+        ctx.request_repaint_after(remaining);
+        let (background, foreground) =
+            if self.studio.preferences.theme == waverust_core::Theme::Dark {
+                (
+                    egui::Color32::from_rgb(27, 26, 25),
+                    egui::Color32::from_rgb(255, 244, 229),
+                )
+            } else {
+                (
+                    egui::Color32::from_rgb(255, 244, 229),
+                    egui::Color32::from_rgb(27, 26, 25),
+                )
+            };
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(background).inner_margin(Margin::same(0)))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    let logo_height = if self.logo.is_some() { 136.0 } else { 0.0 };
+                    ui.add_space(((ui.available_height() - logo_height - 44.0) / 2.0).max(0.0));
+                    if let Some(logo) = &self.logo {
+                        ui.image((logo.id(), egui::vec2(128.0, 128.0)));
+                        ui.add_space(8.0);
+                    }
+                    ui.label(
+                        egui::RichText::new("WaveRust")
+                            .size(34.0)
+                            .strong()
+                            .color(foreground),
+                    );
+                });
+            });
+        true
     }
 }
 
@@ -71,6 +117,16 @@ impl eframe::App for WaveRustApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         let dropped = FileDrop::read(ctx);
+        let input = ctx.input(|i| {
+            i.pointer.any_pressed()
+                || i.events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::Key { pressed: true, .. }))
+        });
+        if self.show_splash(ctx, dropped.is_some() || input) {
+            return;
+        }
+
         let mut command = None;
         if let Some(key) = shortcuts::pressed(ctx) {
             if let Some(action) = self.studio.binding {
@@ -173,4 +229,34 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(WaveRustApp::new(&cc.egui_ctx)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splash_draws_then_yields_to_the_editor() {
+        let ctx = Context::default();
+        let mut app = WaveRustApp::new(&ctx);
+        app.splash_until = Some(Instant::now() + Duration::from_secs(30));
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 620.0),
+            )),
+            ..Default::default()
+        };
+        let frame = ctx.run(input(), |ctx| assert!(app.show_splash(ctx, false)));
+        assert!(!frame.shapes.is_empty());
+
+        app.splash_until = Some(Instant::now());
+        let frame = ctx.run(input(), |ctx| assert!(!app.show_splash(ctx, false)));
+        assert!(frame.shapes.is_empty());
+        assert!(app.splash_until.is_none());
+
+        app.splash_until = Some(Instant::now() + Duration::from_secs(30));
+        let _ = ctx.run(input(), |ctx| assert!(!app.show_splash(ctx, true)));
+        assert!(app.splash_until.is_none());
+    }
 }
