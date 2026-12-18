@@ -17,6 +17,7 @@ pub enum Action {
     AddTrack,
     RemoveTrack,
     Split,
+    MergeClips,
     TrimStart,
     TrimEnd,
     Delete,
@@ -45,7 +46,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::Import,
         Self::Open,
         Self::OpenRelink,
@@ -60,6 +61,7 @@ impl Action {
         Self::AddTrack,
         Self::RemoveTrack,
         Self::Split,
+        Self::MergeClips,
         Self::TrimStart,
         Self::TrimEnd,
         Self::Delete,
@@ -103,6 +105,7 @@ impl Action {
             Self::AddTrack => "Add track",
             Self::RemoveTrack => "Remove track",
             Self::Split => "Split at playhead",
+            Self::MergeClips => "Merge clips",
             Self::TrimStart => "Trim start to playhead",
             Self::TrimEnd => "Trim end to playhead",
             Self::Delete => "Delete clip",
@@ -147,7 +150,7 @@ impl Action {
             Self::Copy => ("C", true, false),
             Self::Cut => ("X", true, false),
             Self::ClearRange => ("Escape", false, false),
-            Self::RangeTool => ("R", false, false),
+            Self::RangeTool => ("M", false, false),
             Self::NudgeLeft => ("Left", false, false),
             Self::NudgeRight => ("Right", false, false),
             Self::NudgeBack => ("Left", false, true),
@@ -307,6 +310,8 @@ pub struct Preferences {
     pub project_backups: bool,
     #[serde(default)]
     fine_move_shortcuts: bool,
+    #[serde(default)]
+    move_tool_shortcut: bool,
 }
 
 impl Default for Preferences {
@@ -339,6 +344,7 @@ impl Default for Preferences {
             audio_cache_mib: 32,
             project_backups: false,
             fine_move_shortcuts: true,
+            move_tool_shortcut: true,
         }
     }
 }
@@ -379,6 +385,17 @@ impl Preferences {
             }
             self.fine_move_shortcuts = true;
         }
+        if !self.move_tool_shortcut {
+            let previous = Binding::from_parts("R", false, false, false, false);
+            let current = Action::RangeTool.default_binding();
+            if self.shortcuts.get(&Action::RangeTool) == Some(&previous)
+                && let Some(binding) = current
+                && !self.shortcuts.values().any(|existing| existing == &binding)
+            {
+                self.shortcuts.insert(Action::RangeTool, binding);
+            }
+            self.move_tool_shortcut = true;
+        }
         let colors = &mut self.light_colors;
         let defaults = Theme::Light.colors();
         for (color, previous, next) in [
@@ -397,6 +414,24 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_move_shortcut_migrates_without_overwriting_custom_bindings() {
+        let old = Binding::from_parts("R", false, false, false, false);
+        let new = Action::RangeTool.default_binding().unwrap();
+        let mut prefs = Preferences::default();
+        assert_eq!(prefs.shortcuts.get(&Action::RangeTool), Some(&new));
+        prefs.move_tool_shortcut = false;
+        prefs.shortcuts.insert(Action::RangeTool, old.clone());
+        prefs.migrate();
+        assert_eq!(prefs.shortcuts.get(&Action::RangeTool), Some(&new));
+
+        prefs.move_tool_shortcut = false;
+        prefs.shortcuts.insert(Action::RangeTool, old.clone());
+        prefs.shortcuts.insert(Action::Import, new);
+        prefs.migrate();
+        assert_eq!(prefs.shortcuts.get(&Action::RangeTool), Some(&old));
+    }
 
     #[test]
     fn old_preferences_default_to_playhead_and_pointer_choice_persists() {

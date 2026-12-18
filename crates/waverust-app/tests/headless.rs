@@ -596,3 +596,88 @@ fn clip_names_are_independent_of_audio_and_survive_split_copy_and_reopen()
     assert_eq!(studio.clip(second).unwrap().display_name(), "Source");
     Ok(())
 }
+
+#[test]
+fn merging_adjacent_cut_pieces_preserves_source_and_undo() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let track = studio.session.add_track("Track".into());
+    let source = PathBuf::from("Intro.wav");
+    let id = studio
+        .session
+        .insert_clip(track, Clip::new(source.clone(), 10, 5, 64))
+        .unwrap();
+    let (right, _) = studio.session.split_clip(id, 42).unwrap();
+    studio.pick_clips(0, Some(id), false);
+    studio.pick_clips(0, Some(right), true);
+    studio.run(Action::MergeClips, &NoopDialogs);
+    let joined = studio.clip(id).unwrap();
+    assert_eq!(
+        (&joined.path, joined.start, joined.offset, joined.length),
+        (&source, 10, 5, 64)
+    );
+    assert_eq!(studio.session.tracks[0].clips.len(), 1);
+    assert!(studio.pending.is_none());
+    studio.undo_or_redo(true);
+    assert_eq!(studio.session.tracks[0].clips.len(), 2);
+}
+
+#[test]
+fn merge_renders_different_sources_and_gaps_as_a_single_wav() -> waverust_audio::Result<()> {
+    struct MergeDialog(PathBuf);
+    impl waverust_app::DialogService for MergeDialog {
+        fn confirm_discard(&self) -> bool {
+            false
+        }
+        fn pick_audio_files(&self) -> Option<Vec<PathBuf>> {
+            None
+        }
+        fn pick_audio_file(&self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_project_open(&self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_project_save(&self) -> Option<PathBuf> {
+            None
+        }
+        fn pick_wav_export(&self) -> Option<PathBuf> {
+            Some(self.0.clone())
+        }
+    }
+    let dir = tempfile::tempdir()?;
+    let dst = dir.path().join("Merged.wav");
+    let mut studio = Studio::with_preferences(Preferences::default());
+    let track = studio.session.add_track("Track".into());
+    for (name, start, sample) in [("First.wav", 2, 0.25), ("Second.wav", 8, 0.5)] {
+        let path = PathBuf::from(name);
+        studio
+            .audio
+            .insert(path.clone(), Arc::new(Audio::new(vec![[sample; 2]; 4])));
+        studio
+            .session
+            .insert_clip(track, Clip::new(path, start, 0, 4))
+            .unwrap();
+    }
+    studio.track = Some(track);
+    studio.select_range(3, 10);
+    studio.run(Action::MergeClips, &MergeDialog(dst.clone()));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while studio.pending.is_some() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        studio.poll();
+    }
+    assert_eq!(studio.status, "Clips merged");
+    let [clip] = studio.session.tracks[0].clips.as_slice() else {
+        panic!("expected one clip")
+    };
+    assert_eq!((&clip.path, clip.start, clip.length), (&dst, 2, 10));
+    assert_eq!(
+        storage::decode(&dst, 10)?.read_range(0..10)?,
+        [[0.25; 2]; 4]
+            .into_iter()
+            .chain([[0.0; 2]; 2])
+            .chain([[0.5; 2]; 4])
+            .collect::<Vec<_>>()
+    );
+    Ok(())
+}

@@ -171,6 +171,15 @@ impl Studio {
             Ok(Job::PortableSaved(path)) => {
                 self.set_status(format!("Saved portable copy {}", display_name(&path)))
             }
+            Ok(Job::ClipsMerged {
+                track,
+                clips,
+                path,
+                wav,
+                audio,
+            }) => {
+                self.complete_merge(track, clips, path, wav, audio);
+            }
             Ok(Job::ClipRendered {
                 original,
                 path,

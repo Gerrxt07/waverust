@@ -46,6 +46,14 @@ impl DialogService for RfdDialogs {
             .save_file()
     }
 
+    fn pick_clip_merge(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Save merged clip")
+            .set_file_name("Merged clips.wav")
+            .add_filter("WAV audio", &["wav"])
+            .save_file()
+    }
+
     fn pick_wav_export(&self) -> Option<PathBuf> {
         rfd::FileDialog::new()
             .set_file_name("Mix.wav")

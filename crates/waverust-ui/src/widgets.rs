@@ -154,51 +154,28 @@ pub fn segmented_pair(
             ui.spacing_mut().item_spacing.x = 2.0;
             let active_fill = palette.elevated;
             let active_stroke = Stroke::new(1.0_f32, palette.border);
-            let idle_stroke = Stroke::NONE;
-
-            let first_btn = egui::Button::new(
-                RichText::new(first)
-                    .color(if !second_active {
-                        palette.text
-                    } else {
-                        palette.muted
-                    })
-                    .size(12.0),
-            )
-            .fill(if !second_active {
-                active_fill
-            } else {
-                Color32::TRANSPARENT
-            })
-            .stroke(if !second_active {
-                active_stroke
-            } else {
-                idle_stroke
-            })
-            .corner_radius(CornerRadius::same(RADIUS as u8))
-            .min_size(vec2(0.0, 20.0));
-
-            let second_btn = egui::Button::new(
-                RichText::new(second)
-                    .color(if second_active {
-                        palette.text
-                    } else {
-                        palette.muted
-                    })
-                    .size(12.0),
-            )
-            .fill(if second_active {
-                active_fill
-            } else {
-                Color32::TRANSPARENT
-            })
-            .stroke(if second_active {
-                active_stroke
-            } else {
-                idle_stroke
-            })
-            .corner_radius(CornerRadius::same(RADIUS as u8))
-            .min_size(vec2(0.0, 20.0));
+            let select = animate(
+                ui.ctx(),
+                ui.id().with("selection"),
+                second_active,
+                ui.style().animation_time > 0.0,
+            );
+            let segment = |text, active| {
+                egui::Button::new(
+                    RichText::new(text)
+                        .color(palette.muted.lerp_to_gamma(palette.text, active))
+                        .size(12.0),
+                )
+                .fill(active_fill.gamma_multiply(active))
+                .stroke(Stroke::new(
+                    active_stroke.width,
+                    active_stroke.color.gamma_multiply(active),
+                ))
+                .corner_radius(CornerRadius::same(RADIUS as u8))
+                .min_size(vec2(0.0, 20.0))
+            };
+            let first_btn = segment(first, 1.0 - select);
+            let second_btn = segment(second, select);
 
             let first = ui.add(first_btn);
             control_feedback(ui, &first, palette.accent);

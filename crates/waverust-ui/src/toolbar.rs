@@ -1,7 +1,10 @@
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
-    widgets::{TransportIcon, capsule_divider, control_feedback, field, readout, transport_button},
+    widgets::{
+        TransportIcon, capsule_divider, control_feedback, field, readout, segmented_pair,
+        transport_button,
+    },
 };
 use eframe::egui::{
     self, Color32, Context, CornerRadius, Frame, Margin, RichText, Stroke, Ui, vec2,
@@ -98,6 +101,7 @@ pub fn command_bars(
                             Action::Copy,
                             Action::Paste,
                             Action::Duplicate,
+                            Action::MergeClips,
                             Action::Delete,
                         ],
                     ),
@@ -239,7 +243,11 @@ pub fn command_bars(
                 {
                     *command = Some(Action::Play);
                 }
-                ui.add_space(16.0);
+                ui.add_space(12.0);
+                if segmented_pair(ui, palette, "Move", "Select", studio.range_tool).is_some() {
+                    *command = Some(Action::RangeTool);
+                }
+                ui.add_space(12.0);
                 let ticks = ((studio.cursor as f64 - studio.session.anchor as f64)
                     / waverust_core::beat_frames(studio.session.bpm)
                     * 960.0)

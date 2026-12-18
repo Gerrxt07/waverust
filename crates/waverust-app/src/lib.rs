@@ -3,6 +3,7 @@ pub mod editing;
 pub mod effects;
 pub mod events;
 pub mod jobs;
+mod merge;
 pub mod playback;
 pub mod ports;
 mod recovery;

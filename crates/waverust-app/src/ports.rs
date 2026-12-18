@@ -13,6 +13,9 @@ pub trait DialogService {
     }
     fn pick_project_save(&self) -> Option<PathBuf>;
     fn pick_wav_export(&self) -> Option<PathBuf>;
+    fn pick_clip_merge(&self) -> Option<PathBuf> {
+        self.pick_wav_export()
+    }
 }
 
 /// Default headless dialog implementation that declines interactive prompts.

@@ -87,6 +87,7 @@ impl Studio {
             Action::Cut | Action::Copy => has_audio,
             Action::Paste => !self.clipboard.is_empty(),
             Action::Split => self.clip_to_split().is_some(),
+            Action::MergeClips => self.merge_candidates().is_some(),
             Action::Crop => self.range.is_some() && has_audio,
             Action::RippleDelete => self.range.is_some(),
             _ => true,
@@ -384,7 +385,12 @@ impl Studio {
                     self.paste_clips(self.selected_clips(), end);
                 }
             }
-            Action::RangeTool => self.range_tool = !self.range_tool,
+            Action::MergeClips => self.merge_clips(dialogs),
+            Action::RangeTool => {
+                if self.drag.is_none() && self.range_start.is_none() && self.fade_drag.is_none() {
+                    self.range_tool = !self.range_tool;
+                }
+            }
             Action::ClearRange => {
                 self.range = None;
                 self.group.clear();
