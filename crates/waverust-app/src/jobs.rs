@@ -32,8 +32,7 @@ pub enum Job {
     ClipsMerged {
         track: TrackId,
         clips: Vec<Clip>,
-        path: PathBuf,
-        wav: waverust_storage::codec::PreparedWav,
+        source: waverust_storage::codec::ManagedSource,
         audio: Arc<Audio>,
     },
     ClipRendered {

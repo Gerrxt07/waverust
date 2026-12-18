@@ -385,7 +385,7 @@ impl Studio {
                     self.paste_clips(self.selected_clips(), end);
                 }
             }
-            Action::MergeClips => self.merge_clips(dialogs),
+            Action::MergeClips => self.merge_clips(),
             Action::RangeTool => {
                 if self.drag.is_none() && self.range_start.is_none() && self.fade_drag.is_none() {
                     self.range_tool = !self.range_tool;

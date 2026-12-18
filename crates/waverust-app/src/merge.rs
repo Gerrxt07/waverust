@@ -1,5 +1,4 @@
-use crate::{DialogService, Studio, jobs::Job};
-use std::path::PathBuf;
+use crate::{Studio, jobs::Job};
 use std::sync::Arc;
 use waverust_audio::{Mix, output::BLOCK};
 use waverust_core::{Audio, Clip, Session, Track, TrackId};
@@ -26,7 +25,7 @@ impl Studio {
         Some((track.id, clips))
     }
 
-    pub(crate) fn merge_clips(&mut self, dialogs: &dyn DialogService) {
+    pub(crate) fn merge_clips(&mut self) {
         if self.pending.is_some() {
             return;
         }
@@ -59,16 +58,18 @@ impl Studio {
             self.set_status("Merged audio would exceed the project's source limit.");
             return;
         }
-        let Some(path) = dialogs
-            .pick_clip_merge()
-            .map(|path| path.with_extension("wav"))
-        else {
+        let media = self
+            .path
+            .as_ref()
+            .map(|path| path.with_extension("wave.audio"))
+            .or_else(|| {
+                waverust_storage::preferences_path()
+                    .map(|path| path.with_file_name("Generated Audio"))
+            });
+        let Some(media) = media else {
+            self.set_status("Save the project to give merged audio a storage location.");
             return;
         };
-        if path.exists() || self.audio.contains_key(&path) {
-            self.set_status("Choose a new WAV filename for the merged clip.");
-            return;
-        }
 
         let mut source_track = Track::new("Merged clips".into(), 0);
         source_track.clips = clips
@@ -84,26 +85,27 @@ impl Studio {
         self.controlled_job("Rendering merged clips…", move |progress| {
             let session = Session::with_tracks(vec![source_track]);
             let mix = Mix::new_with_crossfade(&session, &audio, automatic_fades);
-            let (wav, audio) = waverust_storage::codec::prepare_source(&path, length, |write| {
-                let mut block = [[0.0; 2]; BLOCK];
-                for at in (0..length).step_by(BLOCK) {
-                    let samples = &mut block[..(length - at).min(BLOCK)];
-                    mix.render_unclamped(at, samples)?;
-                    if samples.iter().flatten().any(|sample| sample.abs() > 1.0) {
-                        return Err(
-                            "Merged clips would clip. Lower their clip gain before merging.".into(),
-                        );
+            let (source, audio) =
+                waverust_storage::codec::prepare_managed_source(&media, length, |write| {
+                    let mut block = [[0.0; 2]; BLOCK];
+                    for at in (0..length).step_by(BLOCK) {
+                        let samples = &mut block[..(length - at).min(BLOCK)];
+                        mix.render_unclamped(at, samples)?;
+                        if samples.iter().flatten().any(|sample| sample.abs() > 1.0) {
+                            return Err(
+                                "Merged clips would clip. Lower their clip gain before merging."
+                                    .into(),
+                            );
+                        }
+                        write(samples)?;
+                        progress.report(at + samples.len(), length)?;
                     }
-                    write(samples)?;
-                    progress.report(at + samples.len(), length)?;
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                })?;
             Ok(Job::ClipsMerged {
                 track,
                 clips,
-                path,
-                wav,
+                source,
                 audio: Arc::new(audio),
             })
         });
@@ -113,23 +115,24 @@ impl Studio {
         &mut self,
         track: TrackId,
         clips: Vec<Clip>,
-        path: PathBuf,
-        wav: waverust_storage::codec::PreparedWav,
+        source: waverust_storage::codec::ManagedSource,
         audio: Arc<Audio>,
     ) {
         if !self
             .session
             .track(track)
             .is_some_and(|track| clips.iter().all(|clip| track.clips.contains(clip)))
-            || self.audio.contains_key(&path)
         {
-            self.set_status("The source clips or destination changed during rendering.");
+            self.set_status("The source clips changed during rendering.");
             return;
         }
-        if let Err(error) = wav.persist_new(&path) {
-            self.set_status(format!("Could not save merged clips: {error}"));
-            return;
-        }
+        let path = match source.persist() {
+            Ok(path) => path,
+            Err(error) => {
+                self.set_status(format!("Could not store merged audio: {error}"));
+                return;
+            }
+        };
         let first = &clips[0];
         let mut merged = Clip::new(path.clone(), first.start, 0, audio.len());
         merged.id = first.id;

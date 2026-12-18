@@ -1,4 +1,5 @@
 [OUTCOMES]
+- 2026-12-18T11:41:20+01:00 [CODE] Handled native clipboard shortcuts plus unmodified C/V in the editor. Merge now joins compatible cuts directly and creates managed project audio automatically for mixed sources. 74 tests passed; macOS startup and Windows x64 cross-build verified.
 - 2026-12-18T11:14:02+01:00 [CODE] Prepared WaveRust 0.4.1 with five settings tabs and aligned labels. Windows x64 EXE contains version 0.4.1.0; macOS 0.4.1 bundle launched. 72 tests, formatting, Clippy and cargo deny passed. cargo audit reported four unmaintained-dependency warnings.
 - 2026-12-18T11:08:47+01:00 [CODE] Added animated Move/Select switching on M, header-only clip movement in Select, and same-track clip merging by direct source join or WAV render. 71 tests passed; macOS startup and Windows x64 cross-build verified.
 - 2026-12-18T11:02:34+01:00 [CODE] Fixed left-to-right file import by deciding track-list cancellation from the current drop position. Regression reproduced before the fix; all 67 tests passed afterward. macOS startup and Windows x64 cross-build verified.

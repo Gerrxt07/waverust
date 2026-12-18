@@ -174,11 +174,10 @@ impl Studio {
             Ok(Job::ClipsMerged {
                 track,
                 clips,
-                path,
-                wav,
+                source,
                 audio,
             }) => {
-                self.complete_merge(track, clips, path, wav, audio);
+                self.complete_merge(track, clips, source, audio);
             }
             Ok(Job::ClipRendered {
                 original,

@@ -149,17 +149,12 @@ impl eframe::App for WaveRustApp {
         }
 
         let mut command = None;
-        if let Some(key) = shortcuts::pressed(ctx) {
-            if let Some(action) = self.studio.binding {
+        if let Some(action) = self.studio.binding {
+            if let Some(key) = shortcuts::pressed(ctx) {
                 self.studio.apply_binding(action, key);
-            } else if !ctx.wants_keyboard_input() {
-                command = self
-                    .studio
-                    .preferences
-                    .shortcuts
-                    .iter()
-                    .find_map(|(&action, binding)| (*binding == key).then_some(action));
             }
+        } else {
+            command = shortcuts::editor_action(ctx, &self.studio.preferences.shortcuts);
         }
 
         let palette = Palette::new(&self.studio.preferences);

@@ -35,8 +35,10 @@ In **Move** mode the clip's context menu also offers renaming. Clear the custom 
 Use **Edit → Merge clips** after Shift-clicking clips on one track or marking a range
 that touches at least two clips. The command merges the complete clips. Contiguous
 pieces of one source with matching edits can rejoin directly. Other selections
-render to a new WAV with clip effects and gaps included. Undo restores the original
-clips, and track and master effects continue to apply.
+are combined automatically as project media with clip effects and gaps included. Undo
+restores the original clips, and track and master effects continue to apply.
+
+Use **C** and **V** or the standard clipboard shortcuts to copy and paste audio outside text fields.
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. Click a clip in either tool mode to select it. A split or trim uses the playhead inside the clip. Editing is available even when no steady tempo is detected.
 

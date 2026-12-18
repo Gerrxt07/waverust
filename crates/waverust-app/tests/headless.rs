@@ -622,31 +622,11 @@ fn merging_adjacent_cut_pieces_preserves_source_and_undo() {
 }
 
 #[test]
-fn merge_renders_different_sources_and_gaps_as_a_single_wav() -> waverust_audio::Result<()> {
-    struct MergeDialog(PathBuf);
-    impl waverust_app::DialogService for MergeDialog {
-        fn confirm_discard(&self) -> bool {
-            false
-        }
-        fn pick_audio_files(&self) -> Option<Vec<PathBuf>> {
-            None
-        }
-        fn pick_audio_file(&self) -> Option<PathBuf> {
-            None
-        }
-        fn pick_project_open(&self) -> Option<PathBuf> {
-            None
-        }
-        fn pick_project_save(&self) -> Option<PathBuf> {
-            None
-        }
-        fn pick_wav_export(&self) -> Option<PathBuf> {
-            Some(self.0.clone())
-        }
-    }
+fn merge_creates_internal_audio_without_a_dialog_and_reopens() -> waverust_audio::Result<()> {
     let dir = tempfile::tempdir()?;
-    let dst = dir.path().join("Merged.wav");
+    let project = dir.path().join("Mix.wave");
     let mut studio = Studio::with_preferences(Preferences::default());
+    studio.path = Some(project.clone());
     let track = studio.session.add_track("Track".into());
     for (name, start, sample) in [("First.wav", 2, 0.25), ("Second.wav", 8, 0.5)] {
         let path = PathBuf::from(name);
@@ -660,7 +640,7 @@ fn merge_renders_different_sources_and_gaps_as_a_single_wav() -> waverust_audio:
     }
     studio.track = Some(track);
     studio.select_range(3, 10);
-    studio.run(Action::MergeClips, &MergeDialog(dst.clone()));
+    studio.run(Action::MergeClips, &NoopDialogs);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while studio.pending.is_some() && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(5));
@@ -670,9 +650,17 @@ fn merge_renders_different_sources_and_gaps_as_a_single_wav() -> waverust_audio:
     let [clip] = studio.session.tracks[0].clips.as_slice() else {
         panic!("expected one clip")
     };
-    assert_eq!((&clip.path, clip.start, clip.length), (&dst, 2, 10));
+    assert_eq!((clip.start, clip.length), (2, 10));
+    assert!(
+        clip.path
+            .starts_with(project.with_extension("wave.audio").canonicalize()?)
+    );
+    let dst = clip.path.clone();
+    storage::save(&project, &studio.session)?;
+    let (session, audio) = storage::open(&project)?;
+    assert_eq!(session.tracks[0].clips[0].path, dst);
     assert_eq!(
-        storage::decode(&dst, 10)?.read_range(0..10)?,
+        audio[&dst].read_range(0..10)?,
         [[0.25; 2]; 4]
             .into_iter()
             .chain([[0.0; 2]; 2])

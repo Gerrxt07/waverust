@@ -406,6 +406,47 @@ pub fn prepare_source(
     ))
 }
 
+/// A generated audio source that is removed if the edit is cancelled before commit.
+pub struct ManagedSource {
+    directory: tempfile::TempDir,
+    path: std::path::PathBuf,
+    wav: PreparedWav,
+}
+
+impl ManagedSource {
+    pub fn persist(self) -> Result<std::path::PathBuf> {
+        self.wav.persist_new(&self.path)?;
+        let _ = self.directory.keep();
+        Ok(self.path)
+    }
+}
+
+/// Keep an internally rendered source as project media without using the export dialog.
+pub fn prepare_managed_source(
+    directory: &Path,
+    length: usize,
+    render: impl FnOnce(&mut dyn FnMut(&[Frame]) -> Result<()>) -> Result<()>,
+) -> Result<(ManagedSource, Audio)> {
+    std::fs::create_dir_all(directory)?;
+    let directory = tempfile::Builder::new()
+        .prefix("Merged-")
+        .tempdir_in(directory.canonicalize()?)?;
+    let name = directory
+        .path()
+        .file_name()
+        .ok_or("Could not name merged audio")?;
+    let path = directory.path().join(name).with_extension("wav");
+    let (wav, audio) = prepare_source(&path, length, render)?;
+    Ok((
+        ManagedSource {
+            directory,
+            path,
+            wav,
+        },
+        audio,
+    ))
+}
+
 pub fn export_wav(
     path: &Path,
     mix: &Mix,
