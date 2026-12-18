@@ -194,7 +194,7 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
                             ui,
                             &palette,
                             &mut studio.preferences.cancel_drop_on_track_list,
-                            "Cancel file drops over the track list",
+                            "Cancel drops released on the track list",
                         )
                         .changed();
                         changed |= checkbox(

@@ -16,7 +16,7 @@ The top menu organizes project, editing, transport, track and analysis commands.
 
 ## Make a remix
 
-1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
+1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. You can drag across the track list from the left. With track-list cancellation enabled, releasing there cancels the import. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
 2. Drag clips across tracks or along the timeline. **Tracks → Snap to grid** aligns the clip start with beats or bars. **Tracks → Snap to clip edges** independently snaps to neighboring clips or the playhead. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
 3. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
 4. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.

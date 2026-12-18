@@ -57,7 +57,7 @@
 - [x] Add small transitions for selection and common editing operations.
 - [x] Move the "+ Track" button below the last track in the track list.
 - [x] Allow imported files to be placed at the timeline start or exact drop position.
-- [x] Allow file drops to be cancelled by moving the pointer into the far-left track-list area.
+- [x] Cancel file imports when released over the far-left track list. Dragging through the track list keeps valid drop targets available.
 - [x] Ensure cancelled file drops do not import audio.
 - [x] Allow track reordering by dragging track headers.
 - [x] Show the track insertion point while dragging.

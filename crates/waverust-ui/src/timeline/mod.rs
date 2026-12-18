@@ -228,25 +228,14 @@ pub fn arrangement(
     }
     finish_range |= ruler_response.drag_stopped();
 
-    // File-drop cancellation in the far-left track-list area.
-    if file_drop.is_none() {
-        studio.drop_cancelled = false;
-    }
+    // The track list cancels only a drop that ends there, not a drag passing over it.
     let drop_enabled = prefs_drag_drop;
     let cancel_zone = Rect::from_min_max(full.min, pos2(x - 0.5, full.bottom()));
     let drop_position = file_drop.as_ref().and_then(|drop| drop.position);
-    if file_drop.is_some()
-        && drop_enabled
+    let cancel_drop_here = drop_enabled
         && studio.preferences.cancel_drop_on_track_list
-        && drop_position.is_some_and(|position| cancel_zone.contains(position))
-    {
-        studio.drop_cancelled = true;
-    }
-    let drop_cancelled_now = file_drop.is_some() && drop_enabled && studio.drop_cancelled;
-    let drop_hover = file_drop
-        .as_ref()
-        .and_then(|drop| drop.position)
-        .filter(|_| drop_enabled && !studio.drop_cancelled);
+        && drop_position.is_some_and(|position| cancel_zone.contains(position));
+    let drop_hover = drop_position.filter(|_| drop_enabled && !cancel_drop_here);
 
     let count = studio.session.tracks.len();
     let mut import_target = None;
@@ -1393,7 +1382,7 @@ pub fn arrangement(
     }
 
     // Cancellation feedback over the far-left track-list area.
-    if drop_cancelled_now {
+    if cancel_drop_here {
         let overlay = cancel_zone;
         root_painter.rect_filled(
             overlay,
@@ -1425,7 +1414,7 @@ pub fn arrangement(
     {
         if !drop_enabled {
             studio.set_status("Drag and drop is disabled in Settings");
-        } else if studio.drop_cancelled {
+        } else if cancel_drop_here {
             studio.set_status("Import cancelled");
         } else if let Some(target) = import_target {
             studio.import(drop.paths.clone(), target);
@@ -1765,6 +1754,14 @@ mod tests {
         };
 
         render(&mut studio, None);
+        // Enter over the track list from the left, then continue onto the timeline.
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(40.0, ROW0_Y)),
+                paths: Vec::new(),
+            }),
+        );
         // x = HEADER + 100 px => 50 000 frames at 96 px/s.
         render(
             &mut studio,
@@ -1778,6 +1775,14 @@ mod tests {
         assert_eq!(studio.session.tracks[0].clips[0].start, 50_000);
         assert_eq!(studio.session.tracks[0].clips[1].start, 54_800);
 
+        // Enter from the right and drop below the existing tracks.
+        render(
+            &mut studio,
+            Some(FileDrop {
+                position: Some(pos2(980.0, RULER + ROW + 10.0)),
+                paths: Vec::new(),
+            }),
+        );
         render(
             &mut studio,
             Some(FileDrop {
@@ -1837,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn file_drop_is_cancelled_by_the_track_list_area() -> Result<()> {
+    fn file_drop_is_cancelled_when_released_over_the_track_list() {
         let ctx = Context::default();
         let mut studio = Studio::with_preferences(Preferences::default());
         let path = PathBuf::from("cancel.wav");
@@ -1857,26 +1862,24 @@ mod tests {
                 },
             );
         };
-        // Hover enters the far-left track-list area: cancels the pending drop.
+        // A drop that ends on the track list still cancels.
         render(
             &mut studio,
             Some(FileDrop {
-                position: Some(pos2(40.0, 200.0)),
+                position: Some(pos2(HEADER + 100.0, ROW0_Y)),
                 paths: Vec::new(),
             }),
         );
         render(
             &mut studio,
             Some(FileDrop {
-                position: Some(pos2(HEADER + 100.0, ROW0_Y)),
+                position: Some(pos2(40.0, ROW0_Y)),
                 paths: vec![path],
             }),
         );
         assert!(studio.pending.is_none());
         assert!(studio.session.tracks.is_empty());
         assert_eq!(studio.status, "Import cancelled");
-        render(&mut studio, None);
-        Ok(())
     }
 
     #[test]

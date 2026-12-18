@@ -57,7 +57,6 @@ pub struct Studio {
     pub drag_free: bool,
     pub track_drag: Option<TrackId>,
     pub fade_drag: Option<(ClipId, FadeSide, isize)>,
-    pub drop_cancelled: bool,
     pub range: Option<(usize, usize)>,
     pub range_start: Option<usize>,
     pub range_tool: bool,
@@ -120,7 +119,6 @@ impl Studio {
             drag_free: false,
             track_drag: None,
             fade_drag: None,
-            drop_cancelled: false,
             range: None,
             range_start: None,
             range_tool: false,
@@ -263,7 +261,6 @@ impl Studio {
         self.drag_free = false;
         self.track_drag = None;
         self.fade_drag = None;
-        self.drop_cancelled = false;
         self.group.clear();
         self.path = None;
         self.dirty = false;
