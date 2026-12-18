@@ -1,320 +1,78 @@
 use crate::{
     shortcuts,
     theme::Palette,
-    widgets::{checkbox, fader, segmented_pair},
+    widgets::{checkbox, control_feedback, fader, segmented_pair},
 };
-use eframe::egui::{self, Context, RichText};
+use eframe::egui::{self, Context, RichText, Ui};
 use waverust_app::Studio;
 use waverust_core::{Action, Preferences, Theme, ZoomAnchor};
+use waverust_storage::codec::WavEncoding;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Page {
+    #[default]
+    General,
+    Audio,
+    Export,
+    Appearance,
+    Shortcuts,
+}
+
+impl Page {
+    const MENU: [(Self, &'static str); 5] = [
+        (Self::General, "General"),
+        (Self::Audio, "Audio"),
+        (Self::Export, "Export"),
+        (Self::Appearance, "Appearance"),
+        (Self::Shortcuts, "Shortcuts"),
+    ];
+}
 
 pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
     let palette = Palette::new(&studio.preferences);
     let mut open = studio.settings;
     let mut changed = false;
+    let page_id = egui::Id::new("settings_page");
+    let mut page = ctx
+        .data(|data| data.get_temp::<Page>(page_id))
+        .unwrap_or_default();
     egui::Window::new("Settings")
         .fade_in(studio.preferences.animations)
         .fade_out(studio.preferences.animations)
         .open(&mut open)
-        .default_width(440.0)
+        .default_width(500.0)
+        .min_width(420.0)
         .show(ctx, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            let viewport_height = (ctx.screen_rect().height() - 120.0).max(260.0);
+            ui.horizontal_wrapped(|ui| {
+                for (value, label) in Page::MENU {
+                    let tab = ui.selectable_value(&mut page, value, label);
+                    control_feedback(ui, &tab, palette.accent);
+                    if tab.changed() {
+                        studio.binding = None;
+                    }
+                }
+            });
+            ui.separator();
+            let height = (ctx.screen_rect().height() - 150.0).max(240.0);
             egui::ScrollArea::vertical()
-                .max_height(viewport_height)
+                .id_salt(page as u8)
+                .max_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    palette.card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Undo / redo steps");
-                            let mut limit = studio.preferences.history_limit;
-                            if ui.add(egui::DragValue::new(&mut limit).range(0..=256)).changed() {
-                                studio.set_history_limit(limit);
-                                changed = true;
-                            }
-                        });
-                    });
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(RichText::new("Audio cache").strong().size(13.0));
-                        ui.horizontal(|ui| {
-                            ui.label("Decoded blocks in RAM");
-                            if ui.add(egui::DragValue::new(&mut studio.preferences.audio_cache_mib)
-                                .range(1..=256).suffix(" MiB")).changed()
-                            {
-                                waverust_core::set_audio_cache_mib(studio.preferences.audio_cache_mib);
-                                changed = true;
-                            }
-                        });
-                    });
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(RichText::new("Project files").strong().size(13.0));
-                        changed |= checkbox(ui, &palette, &mut studio.preferences.autosave, "Create recovery snapshots").changed();
-                        changed |= checkbox(ui, &palette, &mut studio.preferences.project_backups, "Keep previous saved version (.wave.bak)").changed();
-                    });
-                    palette.card_frame().show(ui, |ui| {
-                        use waverust_storage::codec::WavEncoding;
-                        ui.label(RichText::new("WAV export").strong().size(13.0));
-                        let options = &mut studio.wav_options;
-                        egui::ComboBox::from_id_salt("wav_rate")
-                            .selected_text(format!("{} Hz", options.sample_rate))
-                            .show_ui(ui, |ui| {
-                                for rate in [44_100, 48_000, 88_200, 96_000] {
-                                    ui.selectable_value(&mut options.sample_rate, rate, format!("{rate} Hz"));
-                                }
-                            });
-                        egui::ComboBox::from_id_salt("wav_encoding")
-                            .selected_text(match options.encoding {
-                                WavEncoding::Pcm16 => "16-bit PCM",
-                                WavEncoding::Pcm24 => "24-bit PCM",
-                                WavEncoding::Float32 => "32-bit float",
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut options.encoding, WavEncoding::Pcm16, "16-bit PCM");
-                                ui.selectable_value(&mut options.encoding, WavEncoding::Pcm24, "24-bit PCM");
-                                ui.selectable_value(&mut options.encoding, WavEncoding::Float32, "32-bit float");
-                            });
-                        ui.add_enabled_ui(options.encoding != WavEncoding::Float32, |ui| {
-                            checkbox(ui, &palette, &mut options.dither, "Dither integer PCM");
-                        });
-                        checkbox(ui, &palette, &mut options.mono, "Export mono");
-                        checkbox(ui, &palette, &mut studio.export_selected_track, "Selected track only");
-                        checkbox(ui, &palette, &mut studio.export_selected_range, "Selected time range only");
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(RichText::new("Audio output").strong().size(13.0));
-                        let mut db = studio.preferences.master_db;
-                        let master = fader(ui, true, egui::Slider::new(&mut db, -60.0..=0.0).step_by(1.0).suffix(" dB").text("Master"))
-                            .on_hover_text("Monitoring only");
-                        if master.changed() {
-                            studio.edit_master_db(db, (master.dragged() || master.drag_stopped()).then_some(waverust_core::history::Gesture::Master));
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    changed = match page {
+                        Page::General => general(ui, studio, &palette),
+                        Page::Audio => audio(ui, studio, &palette),
+                        Page::Export => {
+                            export(ui, studio, &palette);
+                            false
                         }
-                        if master.drag_stopped() || (master.changed() && !master.dragged()) {
-                            studio.persist_preferences();
-                        }
-                        let device = &mut studio.preferences.output_device;
-                        egui::ComboBox::from_id_salt("output_device")
-                            .selected_text(device.as_deref().unwrap_or("System default"))
-                            .show_ui(ui, |ui| {
-                                changed |= ui.selectable_value(device, None, "System default").changed();
-                                match waverust_audio::Output::devices() {
-                                    Ok(devices) => {
-                                        for name in devices {
-                                            changed |= ui.selectable_value(device, Some(name.clone()), name).changed();
-                                        }
-                                    }
-                                    Err(error) => { ui.label(error.to_string()); }
-                                }
-                            });
-                        let buffer = &mut studio.preferences.audio_buffer_frames;
-                        egui::ComboBox::from_id_salt("audio_buffer")
-                            .selected_text(buffer.map_or_else(|| "Default buffer size".into(), |frames| format!("{frames} frames")))
-                            .show_ui(ui, |ui| {
-                                changed |= ui.selectable_value(buffer, None, "Default buffer size").changed();
-                                for frames in [64, 128, 256, 512, 1024, 2048, 4096] {
-                                    changed |= ui.selectable_value(buffer, Some(frames), format!("{frames} frames")).changed();
-                                }
-                            });
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.loop_playback,
-                            "Loop playback",
-                        )
-                        .changed();
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(RichText::new("Timeline").strong().size(13.0));
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Zoom around").size(12.0).color(palette.muted));
-                            let pointer_active =
-                                studio.preferences.zoom_anchor == ZoomAnchor::Pointer;
-                            if let Some(is_pointer) = segmented_pair(
-                                ui,
-                                &palette,
-                                "Playhead",
-                                "Mouse pointer",
-                                pointer_active,
-                            ) {
-                                studio.preferences.zoom_anchor = if is_pointer {
-                                    ZoomAnchor::Pointer
-                                } else {
-                                    ZoomAnchor::Playhead
-                                };
-                                changed = true;
-                            }
-                        });
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(
-                            RichText::new("Overlaps")
-                                .strong()
-                                .size(13.0),
-                        );
-                        ui.add_space(4.0);
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.auto_overlap,
-                            "Allow automatic overlaps",
-                        )
-                        .on_hover_text(
-                            "When off, moving clips push clear of clips already on the destination track.",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.auto_crossfade,
-                            "Automatic crossfades on overlapping clips",
-                        )
-                        .changed();
-                        ui.label(
-                            RichText::new(
-                                "Hold Option (macOS) or Alt (Windows) while dragging to bypass snapping and overlap avoidance.",
-                            )
-                            .size(11.5)
-                            .color(palette.muted),
-                        );
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.label(RichText::new("Workflow").strong().size(13.0));
-                        ui.add_space(4.0);
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.drag_drop,
-                            "Drag and drop clips and audio files",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.cancel_drop_on_track_list,
-                            "Cancel drops released on the track list",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.track_reorder,
-                            "Reorder tracks by dragging headers",
-                        )
-                        .changed();
-                        changed |= checkbox(
-                            ui,
-                            &palette,
-                            &mut studio.preferences.animations,
-                            "Interface animations",
-                        )
-                        .on_hover_text("Animate transitions, controls and status feedback throughout WaveRust.")
-                        .changed();
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Appearance").strong().size(13.0));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("Reset colors").clicked() {
-                                        *studio.preferences.colors_mut() =
-                                            studio.preferences.theme.colors();
-                                        changed = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Theme").size(12.0).color(palette.muted));
-                            let dark_active = studio.preferences.theme == Theme::Dark;
-                            if let Some(is_dark) =
-                                segmented_pair(ui, &palette, "Light", "Dark", dark_active)
-                            {
-                                studio.preferences.theme = if is_dark {
-                                    Theme::Dark
-                                } else {
-                                    Theme::Light
-                                };
-                                changed = true;
-                            }
-                        });
-                        ui.add_space(4.0);
-                        egui::Grid::new("appearance").num_columns(2).show(ui, |ui| {
-                            let colors = studio.preferences.colors_mut();
-                            for (label, value) in [
-                                ("Accent", &mut colors.accent),
-                                ("Timeline", &mut colors.background),
-                                ("Beat grid", &mut colors.grid),
-                                ("Playhead", &mut colors.playhead),
-                            ] {
-                                ui.label(RichText::new(label).size(12.0));
-                                changed |= ui.color_edit_button_srgb(value).changed();
-                                ui.end_row();
-                            }
-                        });
-                    });
-
-                    palette.card_frame().show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Keyboard shortcuts").strong().size(13.0));
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui.small_button("Restore defaults").clicked() {
-                                        studio.preferences.shortcuts =
-                                            Preferences::default().shortcuts;
-                                        studio.binding = None;
-                                        changed = true;
-                                    }
-                                },
-                            );
-                        });
-                        ui.label(
-                            RichText::new(
-                                "Click a binding and press a key combination. Reusing one moves it to the new action.",
-                            )
-                            .size(11.5)
-                            .color(palette.muted),
-                        );
-                        ui.add_space(4.0);
-                        egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                            egui::Grid::new("shortcuts")
-                                .striped(true)
-                                .min_col_width(110.0)
-                                .show(ui, |ui| {
-                                    for action in Action::ALL {
-                                        ui.label(RichText::new(action.label()).size(12.0));
-                                        let label = if studio.binding == Some(action) {
-                                            "Press keys…".into()
-                                        } else {
-                                            studio.preferences.shortcuts.get(&action).map_or_else(
-                                                || "Unassigned".into(),
-                                                |b| shortcuts::format_binding(ctx, b),
-                                            )
-                                        };
-                                        if ui
-                                            .button(RichText::new(label).monospace().size(11.5))
-                                            .clicked()
-                                        {
-                                            studio.binding = Some(action);
-                                        }
-                                        if ui.small_button("Clear").clicked() {
-                                            studio.preferences.shortcuts.remove(&action);
-                                            studio.binding = None;
-                                            changed = true;
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-                    });
+                        Page::Appearance => appearance(ui, studio, &palette),
+                        Page::Shortcuts => keyboard(ui, studio),
+                    };
                 });
         });
+    ctx.data_mut(|data| data.insert_temp(page_id, page));
     studio.settings = open;
     if !open {
         studio.binding = None;
@@ -322,5 +80,364 @@ pub fn settings_panel(studio: &mut Studio, ctx: &Context) {
     if changed {
         studio.persist_preferences();
         studio.update_mix();
+    }
+}
+
+fn form(ui: &mut Ui, id: &'static str, contents: impl FnOnce(&mut Ui)) {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .min_col_width(156.0)
+        .spacing(egui::vec2(20.0, 9.0))
+        .show(ui, contents);
+}
+
+fn row<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui, egui::Id) -> R) -> R {
+    let label = ui.label(label);
+    let result = control(ui, label.id);
+    ui.end_row();
+    result
+}
+
+fn toggle(ui: &mut Ui, palette: &Palette, label: &str, enabled: &mut bool) -> bool {
+    row(ui, label, |ui, id| {
+        checkbox(ui, palette, enabled, "").labelled_by(id).changed()
+    })
+}
+
+fn choice(
+    ui: &mut Ui,
+    id: egui::Id,
+    caption: impl Into<egui::WidgetText>,
+    content: impl FnOnce(&mut Ui),
+) {
+    egui::ComboBox::from_id_salt(id)
+        .width(176.0)
+        .truncate()
+        .selected_text(caption)
+        .show_ui(ui, content)
+        .response
+        .labelled_by(id);
+}
+
+fn general(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
+    let mut changed = false;
+    ui.heading("Editing");
+    form(ui, "editor_settings", |ui| {
+        let mut limit = studio.preferences.history_limit;
+        if row(ui, "Undo / redo steps", |ui, id| {
+            ui.add(egui::DragValue::new(&mut limit).range(0..=256))
+                .labelled_by(id)
+                .changed()
+        }) {
+            studio.set_history_limit(limit);
+            changed = true;
+        }
+        let prefs = &mut studio.preferences;
+        row(ui, "Zoom around", |ui, id| {
+            let selected = match prefs.zoom_anchor {
+                ZoomAnchor::Playhead => "Playhead",
+                ZoomAnchor::Pointer => "Mouse pointer",
+            };
+            choice(ui, id, selected, |ui| {
+                changed |= ui
+                    .selectable_value(&mut prefs.zoom_anchor, ZoomAnchor::Playhead, "Playhead")
+                    .changed();
+                changed |= ui
+                    .selectable_value(&mut prefs.zoom_anchor, ZoomAnchor::Pointer, "Mouse pointer")
+                    .changed();
+            });
+        });
+        changed |= toggle(ui, palette, "Automatic overlaps", &mut prefs.auto_overlap);
+        changed |= toggle(
+            ui,
+            palette,
+            "Automatic crossfades",
+            &mut prefs.auto_crossfade,
+        );
+        changed |= toggle(ui, palette, "Drag and drop", &mut prefs.drag_drop);
+        changed |= toggle(
+            ui,
+            palette,
+            "Cancel drops on the track list",
+            &mut prefs.cancel_drop_on_track_list,
+        );
+        changed |= toggle(
+            ui,
+            palette,
+            "Reorder tracks by dragging",
+            &mut prefs.track_reorder,
+        );
+    });
+    ui.separator();
+    ui.heading("Project files");
+    form(ui, "project_settings", |ui| {
+        changed |= toggle(
+            ui,
+            palette,
+            "Recovery snapshots",
+            &mut studio.preferences.autosave,
+        );
+        changed |= toggle(
+            ui,
+            palette,
+            "Keep previous save (.wave.bak)",
+            &mut studio.preferences.project_backups,
+        );
+    });
+    changed
+}
+
+fn audio(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
+    let mut changed = false;
+    form(ui, "audio_settings", |ui| {
+        let mut db = studio.preferences.master_db;
+        let master = row(ui, "Monitor volume", |ui, id| {
+            fader(
+                ui,
+                true,
+                egui::Slider::new(&mut db, -60.0..=0.0)
+                    .step_by(1.0)
+                    .suffix(" dB"),
+            )
+            .labelled_by(id)
+            .on_hover_text("Playback volume. The exported mix uses its own levels.")
+        });
+        if master.changed() {
+            studio.edit_master_db(
+                db,
+                (master.dragged() || master.drag_stopped())
+                    .then_some(waverust_core::history::Gesture::Master),
+            );
+        }
+        if master.drag_stopped() || (master.changed() && !master.dragged()) {
+            studio.persist_preferences();
+        }
+        let prefs = &mut studio.preferences;
+        row(ui, "Output device", |ui, id| {
+            let caption = prefs
+                .output_device
+                .as_deref()
+                .unwrap_or("System default")
+                .to_owned();
+            choice(ui, id, caption, |ui| {
+                changed |= ui
+                    .selectable_value(&mut prefs.output_device, None, "System default")
+                    .changed();
+                match waverust_audio::Output::devices() {
+                    Ok(devices) => {
+                        for name in devices {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut prefs.output_device,
+                                    Some(name.clone()),
+                                    name,
+                                )
+                                .changed();
+                        }
+                    }
+                    Err(error) => {
+                        ui.label(error.to_string());
+                    }
+                }
+            });
+        });
+        row(ui, "Buffer size", |ui, id| {
+            let caption = prefs.audio_buffer_frames.map_or_else(
+                || "System default".into(),
+                |frames| format!("{frames} frames"),
+            );
+            choice(ui, id, caption, |ui| {
+                changed |= ui
+                    .selectable_value(&mut prefs.audio_buffer_frames, None, "System default")
+                    .changed();
+                for frames in [64, 128, 256, 512, 1024, 2048, 4096] {
+                    changed |= ui
+                        .selectable_value(
+                            &mut prefs.audio_buffer_frames,
+                            Some(frames),
+                            format!("{frames} frames"),
+                        )
+                        .changed();
+                }
+            });
+        });
+        if row(ui, "Audio cache in RAM", |ui, id| {
+            ui.add(
+                egui::DragValue::new(&mut prefs.audio_cache_mib)
+                    .range(1..=256)
+                    .suffix(" MiB"),
+            )
+            .labelled_by(id)
+            .changed()
+        }) {
+            waverust_core::set_audio_cache_mib(prefs.audio_cache_mib);
+            changed = true;
+        }
+        changed |= toggle(ui, palette, "Loop playback", &mut prefs.loop_playback);
+    });
+    changed
+}
+
+fn export(ui: &mut Ui, studio: &mut Studio, palette: &Palette) {
+    form(ui, "export_settings", |ui| {
+        let options = &mut studio.wav_options;
+        let sample_rate = |rate| format!("{:.1} kHz", f64::from(rate) / 1000.0);
+        let encodings = [
+            (WavEncoding::Pcm16, "16-bit PCM"),
+            (WavEncoding::Pcm24, "24-bit PCM"),
+            (WavEncoding::Float32, "32-bit float"),
+        ];
+        row(ui, "WAV sample rate", |ui, id| {
+            choice(ui, id, sample_rate(options.sample_rate), |ui| {
+                for rate in [44_100, 48_000, 88_200, 96_000] {
+                    ui.selectable_value(&mut options.sample_rate, rate, sample_rate(rate));
+                }
+            });
+        });
+        row(ui, "WAV encoding", |ui, id| {
+            let caption = encodings
+                .iter()
+                .find(|(encoding, _)| *encoding == options.encoding)
+                .map_or("", |(_, label)| *label);
+            choice(ui, id, caption, |ui| {
+                for (value, label) in encodings {
+                    ui.selectable_value(&mut options.encoding, value, label);
+                }
+            });
+        });
+        row(ui, "Dither integer PCM", |ui, id| {
+            ui.add_enabled_ui(options.encoding != WavEncoding::Float32, |ui| {
+                checkbox(ui, palette, &mut options.dither, "").labelled_by(id);
+            });
+        });
+        toggle(ui, palette, "Export mono", &mut options.mono);
+        toggle(
+            ui,
+            palette,
+            "Selected track only",
+            &mut studio.export_selected_track,
+        );
+        toggle(
+            ui,
+            palette,
+            "Selected time range only",
+            &mut studio.export_selected_range,
+        );
+    });
+}
+
+fn appearance(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
+    let mut changed = false;
+    let prefs = &mut studio.preferences;
+    form(ui, "appearance_settings", |ui| {
+        row(ui, "Theme", |ui, _| {
+            if let Some(dark) =
+                segmented_pair(ui, palette, "Light", "Dark", prefs.theme == Theme::Dark)
+            {
+                prefs.theme = if dark { Theme::Dark } else { Theme::Light };
+                changed = true;
+            }
+        });
+        changed |= toggle(ui, palette, "Interface animations", &mut prefs.animations);
+        let colors = prefs.colors_mut();
+        for (label, value) in [
+            ("Accent", &mut colors.accent),
+            ("Timeline background", &mut colors.background),
+            ("Beat grid", &mut colors.grid),
+            ("Playhead", &mut colors.playhead),
+        ] {
+            changed |= row(ui, label, |ui, id| {
+                ui.color_edit_button_srgb(value).labelled_by(id).changed()
+            });
+        }
+    });
+    if ui.button("Reset theme colors").clicked() {
+        *prefs.colors_mut() = prefs.theme.colors();
+        changed = true;
+    }
+    changed
+}
+
+fn keyboard(ui: &mut Ui, studio: &mut Studio) -> bool {
+    let mut changed = ui.button("Restore defaults").clicked();
+    if changed {
+        studio.preferences.shortcuts = Preferences::default().shortcuts;
+        studio.binding = None;
+    }
+    ui.label("Click a binding, then press the shortcut you want to use.");
+    egui::Grid::new("shortcut_settings")
+        .num_columns(3)
+        .spacing(egui::vec2(16.0, 6.0))
+        .striped(true)
+        .show(ui, |ui| {
+            ui.strong("Action");
+            ui.strong("Binding");
+            ui.end_row();
+            for action in Action::ALL {
+                let action_label = ui.label(action.label());
+                let label = if studio.binding == Some(action) {
+                    "Press keys…".into()
+                } else {
+                    studio.preferences.shortcuts.get(&action).map_or_else(
+                        || "Unassigned".into(),
+                        |binding| shortcuts::format_binding(ui.ctx(), binding),
+                    )
+                };
+                if ui
+                    .button(RichText::new(label).monospace())
+                    .labelled_by(action_label.id)
+                    .clicked()
+                {
+                    studio.binding = Some(action);
+                }
+                if ui
+                    .add_enabled(
+                        studio.preferences.shortcuts.contains_key(&action),
+                        egui::Button::new("Clear"),
+                    )
+                    .clicked()
+                {
+                    studio.preferences.shortcuts.remove(&action);
+                    studio.binding = None;
+                    changed = true;
+                }
+                ui.end_row();
+            }
+        });
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use waverust_core::Preferences;
+
+    #[test]
+    fn each_page_renders_its_controls_at_the_minimum_window_size() {
+        let ctx = Context::default();
+        let mut preferences = Preferences::default();
+        preferences.animations = false;
+        let mut studio = Studio::with_preferences(preferences);
+        let input = || egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(950.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let page_id = egui::Id::new("settings_page");
+        for (page, label) in [
+            (Page::General, "Undo / redo steps"),
+            (Page::Audio, "Output device"),
+            (Page::Export, "WAV encoding"),
+            (Page::Appearance, "Interface animations"),
+            (Page::Shortcuts, "Restore defaults"),
+        ] {
+            studio.settings = true;
+            ctx.data_mut(|data| data.insert_temp(page_id, page));
+            let _ = ctx.run(input(), |ctx| settings_panel(&mut studio, ctx));
+            let frame = ctx.run(input(), |ctx| settings_panel(&mut studio, ctx));
+            assert!(frame.shapes.iter().any(|item| matches!(&item.shape, egui::Shape::Text(text) if text.galley.text() == label)), "{label}");
+        }
     }
 }

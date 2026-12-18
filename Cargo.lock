@@ -3321,7 +3321,7 @@ dependencies = [
 
 [[package]]
 name = "waverust"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "eframe",
  "waverust-ui",
@@ -3330,7 +3330,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-app"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "tempfile",
  "waverust-audio",
@@ -3341,7 +3341,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-audio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cpal",
  "rtrb",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-dsp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rustfft",
  "waverust-core",
@@ -3367,7 +3367,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-storage"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "hound",
  "rubato",
@@ -3381,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "waverust-ui"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "core-graphics",
  "eframe",

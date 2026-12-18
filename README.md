@@ -6,6 +6,12 @@ WaveRust is a native Rust editor for arranging songs and audio files. It support
 
 The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
+## WaveRust 0.4.1
+
+- Settings are grouped into General, Audio, Export, Appearance and Shortcuts.
+- File imports can start from either side of the window.
+- Press **M** to switch between Move and Select. Use **Edit → Merge clips** to combine clips on one track.
+
 ## WaveRust 0.4.0
 
 - Arrange sets up to two hours long with up to eight hours of source audio per project.
@@ -34,13 +40,13 @@ clips, and track and master effects continue to apply.
 
 Use **Select** to drag a time range on a track, or drag the ruler to select a range on the current track. Copy, cut, duplicate or delete a range, keep only the selected audio, or use ripple delete to close the gap on that track. Click a clip in either tool mode to select it. A split or trim uses the playhead inside the clip. Editing is available even when no steady tempo is detected.
 
-In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › Timeline › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks. The ruler reveals musical subdivisions as you zoom in. At sample zoom it shows sample numbers and individual points for both channels. **Fit** displays the selection or the whole project.
+In the timeline, Cmd-scroll on Mac or Ctrl-scroll on Windows zooms around the playhead. To anchor scroll zoom to the pointer instead, choose **Settings › General › Zoom around › Mouse pointer**. Shift-scroll pans horizontally. Unmodified vertical scrolling moves through the tracks. The ruler reveals musical subdivisions as you zoom in. At sample zoom it shows sample numbers and individual points for both channels. **Fit** displays the selection or the whole project.
 
 ## Make a beat
 
 Projects created with the older Beat Maker workspace still open: their pattern data and any audio tracks placed from the pattern are preserved and editable as ordinary clips on the timeline.
 
-Use **Settings → Interface animations** to turn off animated transitions and feedback.
+Use **Settings → Appearance → Interface animations** to turn off animated transitions and feedback.
 The timeline cursor, selection boundaries and drag targets always follow the current edit position.
 
 Choose **Settings › Appearance › Theme** to switch between Light and Dark. Each theme stores its own timeline, grid, accent and playhead colors. Use **Settings** to change, clear and reset shortcut bindings. Set track and waveform colors in each track header. Muted tracks and tracks excluded by solo appear gray. Explicit mute still applies to soloed tracks.
@@ -49,7 +55,7 @@ Projects refer to audio files at their original paths. Keep the source files in 
 
 ## Audio engine
 
-In **Settings → Audio output**, choose a device, select the system default or a fixed
+In **Settings → Audio**, choose a device, select the system default or a fixed
 buffer size, and enable loop playback. If a device disconnects, reconnect it or
 choose another device, then start playback again.
 
@@ -74,7 +80,7 @@ The device timing estimate excludes the mixer queue and is not end-to-end latenc
 
 ## Mixing and clip effects
 
-The **Master** slider in **Settings → Audio output** applies to monitoring.
+The **Monitor volume** slider in **Settings → Audio** applies to monitoring.
 WAV export uses track and clip settings.
 
 Under **Tracks → Master dynamics**, enable the compressor to reduce loud passages
@@ -140,13 +146,13 @@ to the project folder. Use a portable copy when sharing a project across compute
 
 WaveRust writes a separate recovery snapshot every 30 seconds while a project has
 unsaved edits. Use **File → Recover latest autosave** and then **Save** to choose
-a destination for the recovered project. **Settings → Project files** controls
+a destination for the recovered project. **Settings → General → Project files** controls
 recovery snapshots and can keep the previous save as a sibling `.wave.bak` file.
 The project stores track mixer settings and its monitoring master level.
 
 ## WAV export options
 
-Set **Settings → WAV export** before using **File → Export WAV**. Choose
+Set **Settings → Export** before using **File → Export WAV**. Choose
 44.1, 48, 88.2 or 96 kHz, mono or stereo, and 16-bit PCM, 24-bit PCM or 32-bit
 float. Dither applies only to integer PCM. The track and time-range options
 export the current selection and preserve timeline timing within the range.
@@ -165,7 +171,7 @@ when reopened. Waveform peaks are built in the same job. The playback worker
 reads and renders source blocks ahead of time, while the audio callback consumes
 the existing ring buffer.
 
-Set **Settings → Audio cache** to limit the shared decoded-block cache in RAM.
+Set **Settings → Audio → Audio cache in RAM** to limit the shared decoded-block cache in RAM.
 This budget covers cached source blocks. Waveform peaks, analysis windows and
 the playback ring use separate memory. Eight hours of decoded stereo source audio
 can use about 11 GB of temporary disk space.
