@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use waverust_audio::{AudioEngine, NullOutput, Result};
+use waverust_storage::export::ExportFormat;
 
 /// Platform file and confirmation dialog abstraction so application logic stays GUI-independent.
 pub trait DialogService {
@@ -12,7 +13,12 @@ pub trait DialogService {
         None
     }
     fn pick_project_save(&self) -> Option<PathBuf>;
-    fn pick_wav_export(&self) -> Option<PathBuf>;
+    fn pick_audio_export(&self, _format: ExportFormat) -> Option<PathBuf> {
+        None
+    }
+    fn pick_track_export_folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Default headless dialog implementation that declines interactive prompts.
@@ -33,9 +39,6 @@ impl DialogService for NoopDialogs {
         None
     }
     fn pick_project_save(&self) -> Option<PathBuf> {
-        None
-    }
-    fn pick_wav_export(&self) -> Option<PathBuf> {
         None
     }
 }

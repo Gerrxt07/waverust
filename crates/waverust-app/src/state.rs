@@ -64,9 +64,12 @@ pub struct Studio {
     pub events: Vec<AppEvent>,
     pub job_progress: Option<Arc<crate::jobs::JobProgress>>,
     pub wav_options: storage::codec::WavOptions,
-    pub export_selected_track: bool,
+    pub export_format: storage::export::ExportFormat,
+    pub export_scope: crate::ExportScope,
+    pub export_tracks: BTreeSet<TrackId>,
+    pub export_auto_level: bool,
     pub export_selected_range: bool,
-    pub export_warning: Option<(PathBuf, storage::codec::PreparedWav)>,
+    pub export_warning: Option<crate::export::PreparedExport>,
     pub(crate) notifier: Arc<dyn RepaintNotifier>,
     pub(crate) audio_opener: AudioOpener,
     pub(crate) output: Option<Box<dyn AudioEngine>>,
@@ -126,7 +129,10 @@ impl Studio {
             events: Vec::new(),
             job_progress: None,
             wav_options: Default::default(),
-            export_selected_track: false,
+            export_format: Default::default(),
+            export_scope: Default::default(),
+            export_tracks: BTreeSet::new(),
+            export_auto_level: true,
             export_selected_range: false,
             export_warning: None,
             notifier,
@@ -170,23 +176,6 @@ impl Studio {
         let control = Arc::clone(&progress);
         self.job(label, move || work(control));
         self.job_progress = Some(progress);
-    }
-
-    pub fn finish_wav_export(&mut self, confirm: bool) {
-        let Some((path, wav)) = self.export_warning.take() else {
-            return;
-        };
-        if !confirm {
-            self.set_status("Export cancelled");
-            return;
-        }
-        match wav.persist(&path) {
-            Ok(()) => {
-                self.set_status(format!("Exported {}", waverust_core::display_name(&path)));
-                self.events.push(AppEvent::Exported(path));
-            }
-            Err(error) => self.set_status(format!("Could not export WAV: {error}")),
-        }
     }
 
     pub fn persist_preferences(&mut self) {
@@ -245,6 +234,7 @@ impl Studio {
     pub fn reset(&mut self) {
         self.clear_recovery();
         self.export_warning = None;
+        self.export_tracks.clear();
         self.spectrogram = None;
         self.pause();
         self.session = Session::default();

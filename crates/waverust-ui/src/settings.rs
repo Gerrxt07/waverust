@@ -4,9 +4,9 @@ use crate::{
     widgets::{checkbox, control_feedback, fader, segmented_pair},
 };
 use eframe::egui::{self, Context, RichText, Ui};
-use waverust_app::Studio;
+use waverust_app::{ExportScope, Studio};
 use waverust_core::{Action, Preferences, Theme, ZoomAnchor};
-use waverust_storage::codec::WavEncoding;
+use waverust_storage::{codec::WavEncoding, export::ExportFormat};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
@@ -280,43 +280,83 @@ fn audio(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
 
 fn export(ui: &mut Ui, studio: &mut Studio, palette: &Palette) {
     form(ui, "export_settings", |ui| {
+        row(ui, "Format", |ui, id| {
+            choice(ui, id, studio.export_format.label(), |ui| {
+                for format in [ExportFormat::Wav, ExportFormat::Mp3] {
+                    ui.selectable_value(&mut studio.export_format, format, format.label());
+                }
+            });
+        });
+        row(ui, "Tracks", |ui, id| {
+            choice(ui, id, studio.export_scope.label(), |ui| {
+                for scope in [
+                    ExportScope::Mix,
+                    ExportScope::AllTracks,
+                    ExportScope::SelectedTracks,
+                ] {
+                    ui.selectable_value(&mut studio.export_scope, scope, scope.label());
+                }
+            });
+        });
+        let format = studio.export_format;
         let options = &mut studio.wav_options;
         let sample_rate = |rate| format!("{:.1} kHz", f64::from(rate) / 1000.0);
-        let encodings = [
-            (WavEncoding::Pcm16, "16-bit PCM"),
-            (WavEncoding::Pcm24, "24-bit PCM"),
-            (WavEncoding::Float32, "32-bit float"),
-        ];
-        row(ui, "WAV sample rate", |ui, id| {
-            choice(ui, id, sample_rate(options.sample_rate), |ui| {
-                for rate in [44_100, 48_000, 88_200, 96_000] {
-                    ui.selectable_value(&mut options.sample_rate, rate, sample_rate(rate));
-                }
-            });
+        let rates: &[u32] = if format == ExportFormat::Wav {
+            &[44_100, 48_000, 88_200, 96_000]
+        } else {
+            &[44_100, 48_000]
+        };
+        row(ui, "Sample rate", |ui, id| {
+            choice(
+                ui,
+                id,
+                sample_rate(format.sample_rate(options.sample_rate)),
+                |ui| {
+                    for &rate in rates {
+                        if ui
+                            .selectable_label(
+                                format.sample_rate(options.sample_rate) == rate,
+                                sample_rate(rate),
+                            )
+                            .clicked()
+                        {
+                            options.sample_rate = rate;
+                        }
+                    }
+                },
+            );
         });
-        row(ui, "WAV encoding", |ui, id| {
-            let caption = encodings
-                .iter()
-                .find(|(encoding, _)| *encoding == options.encoding)
-                .map_or("", |(_, label)| *label);
-            choice(ui, id, caption, |ui| {
-                for (value, label) in encodings {
-                    ui.selectable_value(&mut options.encoding, value, label);
-                }
+        if format == ExportFormat::Wav {
+            let encodings = [
+                (WavEncoding::Pcm16, "16-bit PCM"),
+                (WavEncoding::Pcm24, "24-bit PCM"),
+                (WavEncoding::Float32, "32-bit float"),
+            ];
+            row(ui, "WAV encoding", |ui, id| {
+                let caption = encodings
+                    .iter()
+                    .find(|(encoding, _)| *encoding == options.encoding)
+                    .map_or("", |(_, label)| *label);
+                choice(ui, id, caption, |ui| {
+                    for (value, label) in encodings {
+                        ui.selectable_value(&mut options.encoding, value, label);
+                    }
+                });
             });
-        });
-        row(ui, "Dither integer PCM", |ui, id| {
-            ui.add_enabled_ui(options.encoding != WavEncoding::Float32, |ui| {
-                checkbox(ui, palette, &mut options.dither, "").labelled_by(id);
+            row(ui, "Dither integer PCM", |ui, id| {
+                ui.add_enabled_ui(options.encoding != WavEncoding::Float32, |ui| {
+                    checkbox(ui, palette, &mut options.dither, "").labelled_by(id);
+                });
             });
-        });
+        } else {
+            row(ui, "MP3 bitrate", |ui, _| ui.label("320 kb/s"));
+        }
         toggle(ui, palette, "Export mono", &mut options.mono);
-        toggle(
-            ui,
-            palette,
-            "Selected track only",
-            &mut studio.export_selected_track,
-        );
+        row(ui, "Auto export level", |ui, id| {
+            checkbox(ui, palette, &mut studio.export_auto_level, "")
+                .labelled_by(id)
+                .on_hover_text("Adjusts each file’s level, with up to 6 dB of boost and at least 2 dB of sample-peak headroom before encoding.");
+        });
         toggle(
             ui,
             palette,
@@ -324,6 +364,20 @@ fn export(ui: &mut Ui, studio: &mut Studio, palette: &Palette) {
             &mut studio.export_selected_range,
         );
     });
+    if studio.export_scope == ExportScope::SelectedTracks {
+        ui.separator();
+        for (index, track) in studio.session.tracks.iter().enumerate() {
+            let mut selected = studio.export_tracks.contains(&track.id);
+            let name = format!("{}. {}", index + 1, track.name);
+            if checkbox(ui, palette, &mut selected, &name).changed() {
+                if selected {
+                    studio.export_tracks.insert(track.id);
+                } else {
+                    studio.export_tracks.remove(&track.id);
+                }
+            }
+        }
+    }
 }
 
 fn appearance(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {

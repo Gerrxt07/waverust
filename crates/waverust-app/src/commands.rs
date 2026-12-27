@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use waverust_audio::Mix;
 use waverust_core::{Action, MAX_FRAMES, SAMPLE_RATE, ZoomAnchor, display_name};
 use waverust_dsp as tempo;
 use waverust_storage as storage;
@@ -124,7 +123,7 @@ impl Studio {
         self.follow_playhead = false;
     }
 
-    fn is_audio_path(&self, path: &Path) -> bool {
+    pub(crate) fn is_audio_path(&self, path: &Path) -> bool {
         let canonical = path.canonicalize().ok();
         self.audio.keys().any(|source| {
             source == path
@@ -251,53 +250,7 @@ impl Studio {
                     }
                 }
             }
-            Action::Export => {
-                if self.export_warning.is_some() {
-                    return;
-                }
-                let mut session = self.session.clone();
-                if self.export_selected_track {
-                    let Some(track) = self.track else {
-                        self.set_status("Select a track to export");
-                        return;
-                    };
-                    session.tracks.retain(|candidate| candidate.id == track);
-                }
-                let end = session.end();
-                let range = if self.export_selected_range {
-                    let Some((start, stop)) = self.range else {
-                        self.set_status("Select a timeline range to export");
-                        return;
-                    };
-                    start..stop
-                } else {
-                    0..end
-                };
-                if range.is_empty() {
-                    self.set_status("The export range contains no project audio");
-                    return;
-                }
-                if let Some(path) = dialogs.pick_wav_export() {
-                    if self.is_audio_path(&path) || self.path.as_ref() == Some(&path) {
-                        self.set_status("Choose a destination outside the project source files");
-                        return;
-                    }
-                    let options = self.wav_options;
-                    let audio = self.audio.clone();
-                    let crossfade = self.preferences.auto_crossfade;
-                    self.controlled_job("Rendering WAV…", move |progress| {
-                        let mix = Mix::new_with_crossfade(&session, &audio, crossfade);
-                        let prepared = storage::codec::prepare_wav(
-                            &path,
-                            &mix,
-                            range,
-                            options,
-                            |done, total| progress.report(done, total),
-                        )?;
-                        Ok(Job::ExportReady(path, prepared))
-                    });
-                }
-            }
+            Action::Export => self.start_export(dialogs),
             Action::Play => {
                 if self.playing {
                     self.pause();

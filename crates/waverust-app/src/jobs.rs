@@ -27,7 +27,7 @@ pub enum Job {
     Autosaved,
     Detected(Option<Tempo>),
     Spectrogram(crate::spectrogram::Spectrogram),
-    ExportReady(PathBuf, waverust_storage::codec::PreparedWav),
+    ExportReady(crate::export::PreparedExport),
     PortableSaved(PathBuf),
     ClipsMerged {
         track: TrackId,
@@ -38,7 +38,7 @@ pub enum Job {
     ClipRendered {
         original: Clip,
         path: PathBuf,
-        wav: waverust_storage::codec::PreparedWav,
+        wav: waverust_storage::codec::PreparedAudio,
         audio: Arc<Audio>,
     },
 }

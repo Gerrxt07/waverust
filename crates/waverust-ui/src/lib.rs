@@ -188,18 +188,16 @@ impl eframe::App for WaveRustApp {
             &palette,
             &mut command,
         );
-        if let Some((_, wav)) = &self.studio.export_warning {
-            let peak = 20.0 * wav.peak.log10();
+        if let Some(export) = &self.studio.export_warning {
+            let peak = 20.0 * export.peak().log10();
             let mut decision = None;
-            egui::Window::new("WAV export clipping")
+            egui::Window::new("Export clipping")
                 .fade_in(motion)
                 .fade_out(motion)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label(format!(
-                        "Peak {peak:+.1} dBFS. The WAV clips samples above 0 dBFS."
-                    ));
+                    ui.label(format!("Peak {peak:+.1} dBFS. Audio clips above 0 dBFS."));
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").clicked() {
                             decision = Some(false);
@@ -210,7 +208,7 @@ impl eframe::App for WaveRustApp {
                     });
                 });
             if let Some(confirm) = decision {
-                self.studio.finish_wav_export(confirm);
+                self.studio.finish_export(confirm);
             }
         }
         if let Some(delay) = self.studio.autosave_delay() {

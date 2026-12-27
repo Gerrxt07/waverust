@@ -287,8 +287,95 @@ pub fn command_bars(
                     }
                     response.changed()
                 });
+                ui.add_space(16.0);
+                playback_meter(ui, studio, palette);
             });
         });
+}
+
+#[derive(Clone, Copy)]
+struct MeterDisplay {
+    db: [f32; 2],
+    clip_until: f64,
+}
+
+impl Default for MeterDisplay {
+    fn default() -> Self {
+        Self {
+            db: [-60.0; 2],
+            clip_until: f64::NEG_INFINITY,
+        }
+    }
+}
+
+fn playback_meter(ui: &mut Ui, studio: &Studio, palette: &Palette) {
+    let id = ui.id().with("playback_peaks");
+    let (now, dt) = ui.input(|input| (input.time, input.stable_dt));
+    let peaks = studio.take_playback_peaks();
+    let mut display = ui
+        .data_mut(|data| data.get_temp::<MeterDisplay>(id))
+        .unwrap_or_default();
+    if studio.playing {
+        if peaks.into_iter().any(|peak| peak > 1.0) {
+            display.clip_until = now + 0.8;
+        }
+        for (db, peak) in display.db.iter_mut().zip(peaks) {
+            let current = (20.0 * peak.log10()).max(-60.0);
+            *db = current.max(*db - 36.0 * dt);
+        }
+    } else {
+        display = MeterDisplay::default();
+    }
+    ui.data_mut(|data| data.insert_temp(id, display));
+
+    let clipped = now < display.clip_until;
+    let db = display.db[0].max(display.db[1]);
+    let caption = if clipped {
+        "CLIP".into()
+    } else if db > -60.0 {
+        format!("{db:.0} dBFS")
+    } else {
+        "−∞ dBFS".into()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(176.0, 28.0), egui::Sense::hover());
+    response.on_hover_text(format!(
+        "Stereo playback peaks after monitoring volume
+{caption}"
+    ));
+    let painter = ui.painter();
+    let font = egui::FontId::monospace(10.0);
+    for (index, label) in ["L", "R"].into_iter().enumerate() {
+        let y = rect.top() + 5.0 + index as f32 * 12.0;
+        painter.text(
+            egui::pos2(rect.left(), y + 3.0),
+            egui::Align2::LEFT_CENTER,
+            label,
+            font.clone(),
+            palette.muted,
+        );
+        let bar = egui::Rect::from_min_size(egui::pos2(rect.left() + 13.0, y), vec2(99.0, 6.0));
+        painter.rect_filled(bar, 2.0, palette.recessed);
+        let level = ((display.db[index] + 60.0) / 60.0).clamp(0.0, 1.0);
+        if level > 0.0 {
+            let fill = egui::Rect::from_min_size(bar.min, vec2(bar.width() * level, bar.height()));
+            painter.rect_filled(
+                fill,
+                2.0,
+                if clipped {
+                    palette.mute
+                } else {
+                    palette.accent
+                },
+            );
+        }
+    }
+    painter.text(
+        egui::pos2(rect.left() + 120.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        caption,
+        font,
+        if clipped { palette.mute } else { palette.text },
+    );
 }
 
 fn track_options(ui: &mut Ui, studio: &mut Studio) {

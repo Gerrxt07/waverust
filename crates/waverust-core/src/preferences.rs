@@ -98,7 +98,7 @@ impl Action {
             Self::Save => "Save project",
             Self::SaveAs => "Save project as",
             Self::SavePortable => "Save portable copy",
-            Self::Export => "Export WAV",
+            Self::Export => "Export Audio…",
             Self::New => "New project",
             Self::Play => "Play / Pause",
             Self::Stop => "Stop / Return to start",

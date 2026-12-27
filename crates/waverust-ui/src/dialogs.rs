@@ -46,10 +46,16 @@ impl DialogService for RfdDialogs {
             .save_file()
     }
 
-    fn pick_wav_export(&self) -> Option<PathBuf> {
+    fn pick_audio_export(&self, format: storage::export::ExportFormat) -> Option<PathBuf> {
         rfd::FileDialog::new()
-            .set_file_name("Mix.wav")
-            .add_filter("WAV audio", &["wav"])
+            .set_file_name(format!("Mix.{}", format.extension()))
+            .add_filter(format.label(), &[format.extension()])
             .save_file()
+    }
+
+    fn pick_track_export_folder(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Choose a destination for separate tracks")
+            .pick_folder()
     }
 }

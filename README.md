@@ -25,7 +25,7 @@ The top menu organizes project, editing, transport, track and analysis commands.
 1. Choose **Import audio** or drop an audio file from Finder or Explorer onto the timeline. Drop over a track to insert at the marked time, or below the tracks to create a new track at that time. You can drag across the track list from the left. With track-list cancellation enabled, releasing there cancels the import. Multiple files dropped onto an existing track go end to end. Import reads mono and stereo WAV, MP3, FLAC, Ogg Vorbis and AAC in M4A/MP4. The first song is analyzed for a steady tempo and beat offset.
 2. Drag clips across tracks or along the timeline. **Tracks → Snap to grid** aligns the clip start with beats or bars. **Tracks → Snap to clip edges** independently snaps to neighboring clips or the playhead. If the estimate is off, enter BPM to two decimal places and use **Analyze › Set beat at playhead**.
 3. Click a clip to select it and place the playhead. Use **Edit** to split, trim either edge, copy, paste, duplicate or undo. Each track has gain, mute, solo and separate track and waveform colors.
-4. Save a `.wave` project, or choose **Export WAV** to render a 48 kHz, stereo, 16-bit mix.
+4. Save a `.wave` project, or choose **File → Export Audio…** to render the mix.
 
 Press **M** or use **Move / Select** in the toolbar to switch tools. **Move** lets you drag a clip from anywhere. In **Select**, drag the clip header to move it or drag the waveform to select time. Shift-click clips to move them together, or click a track number to select all its clips and Shift-click more track numbers. Grab any selected clip to move the group. The grabbed clip lifts above its destination and tilts with pointer movement. The outline below shows the exact drop position and a guide marks snapping. Hold Alt (Option on Mac) while dragging to bypass snapping. Use Left/Right for 1 ms nudges or Shift + Left/Right for 10 ms. Nudge keys can be reassigned in Settings.
 
@@ -83,17 +83,20 @@ The device timing estimate excludes the mixer queue and is not end-to-end latenc
 ## Mixing and clip effects
 
 The **Monitor volume** slider in **Settings → Audio** applies to monitoring.
-WAV export uses track and clip settings.
+Audio export uses track and clip settings.
+
+The stereo peak meter in the top transport bar shows playback level in dBFS
+after monitoring volume. It briefly shows **CLIP** when playback crosses 0 dBFS.
 
 Under **Tracks → Master dynamics**, enable the compressor to reduce loud passages
 and the limiter to cap peaks on the combined mix. Adjust the compressor threshold
-and ratio and the limiter ceiling. Both apply in playback and WAV export and are
+and ratio and the limiter ceiling. Both apply in playback and audio export and are
 saved with the project. The limiter controls sample peaks.
 
 Each track header has an **FX** menu with a three-band EQ, compressor and limiter.
 They process the clips on that track together, after clip effects, gain and pan
 and before the master stage. Track effects are saved in the project and apply in
-preview and WAV export. The clip and master controls remain available.
+preview and audio export. The clip and master controls remain available.
 
 In **Move** mode, drag a top corner to create a clip fade. Grab the square at
 the top of the fade line to change its length later.
@@ -152,18 +155,32 @@ a destination for the recovered project. **Settings → General → Project file
 recovery snapshots and can keep the previous save as a sibling `.wave.bak` file.
 The project stores track mixer settings and its monitoring master level.
 
-## WAV export options
+## Audio export
 
-Set **Settings → Export** before using **File → Export WAV**. Choose
-44.1, 48, 88.2 or 96 kHz, mono or stereo, and 16-bit PCM, 24-bit PCM or 32-bit
-float. Dither applies only to integer PCM. The track and time-range options
-export the current selection and preserve timeline timing within the range.
-If an export would exceed standard WAV’s 4 GiB limit, reduce sample rate or bit
-depth, or export the timeline in parts.
+Choose the format and tracks in **Settings → Export**, then use
+**File → Export Audio…**. WAV supports 44.1, 48, 88.2 and 96 kHz, with 16-bit PCM,
+24-bit PCM or 32-bit float. Dither applies only to integer PCM. MP3 uses 320 kb/s
+at 44.1 or 48 kHz and requires FFmpeg with the
+[libmp3lame encoder](https://ffmpeg.org/ffmpeg-codecs.html#libmp3lame) on PATH.
+On macOS, WaveRust also looks in the usual Homebrew bin folders. On Windows,
+restart WaveRust after adding the folder containing `ffmpeg.exe` to PATH.
+Both formats support mono or stereo.
 
-Import and export show progress with a cancel button in the status bar.
-If the rendered WAV exceeds 0 dBFS, WaveRust waits for confirmation before
-replacing the destination. Cancelling leaves the destination file intact.
+**Mix** follows project mute and solo. **All tracks separately** and **Selected
+tracks separately** make one file per included track in a new `WaveRust-Tracks-…`
+folder. Selected tracks are checked in the Export settings. Separate files
+include muted tracks when chosen, preserve timing, and share the full timeline
+length or the selected time range. Clip, track, and master effects are applied
+when rendering each file.
+
+**Auto export level** is on by default. It measures each rendered file, aims for
+−18 dBFS RMS on active audio, and boosts by at most 6 dB. It lowers gain as
+needed to keep sample peaks at or below −2 dBFS before encoding. Turn it off
+when you need to preserve the level differences between separate tracks.
+
+The status bar shows progress and offers cancellation. If a render exceeds
+0 dBFS with auto level off, WaveRust asks before keeping the export. If a WAV
+would exceed 4 GiB, use a lower sample rate or bit depth, or export in parts.
 
 ## Disk audio cache
 

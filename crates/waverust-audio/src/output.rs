@@ -24,6 +24,10 @@ pub trait AudioEngine {
     fn replace_mix(&self, _mix: Mix) {}
     fn set_master_db(&mut self, _db: f32) {}
     fn position(&self) -> Option<usize>;
+    /// Per-channel playback peaks since the last read, measured before clipping.
+    fn take_playback_peaks(&self) -> Frame {
+        [0.0; 2]
+    }
     fn take_error(&mut self) -> Option<String> {
         None
     }
@@ -134,6 +138,12 @@ impl AudioEngine for Output {
         Some((frames * u64::from(SAMPLE_RATE) / u64::from(transport.rate)) as usize)
     }
 
+    fn take_playback_peaks(&self) -> Frame {
+        self.transport
+            .as_ref()
+            .map_or([0.0; 2], |transport| transport.state.peaks.take())
+    }
+
     fn take_error(&mut self) -> Option<String> {
         if self
             .transport
@@ -161,6 +171,24 @@ impl AudioEngine for Output {
 }
 
 #[derive(Default)]
+struct PlaybackPeaks([AtomicU32; 2]);
+
+impl PlaybackPeaks {
+    fn record(&self, peaks: Frame) {
+        for (stored, peak) in self.0.iter().zip(peaks) {
+            // Nonnegative finite floats have the same ordering as their bit patterns.
+            stored.fetch_max(peak.to_bits(), Ordering::Relaxed);
+        }
+    }
+
+    fn take(&self) -> Frame {
+        self.0
+            .each_ref()
+            .map(|peak| f32::from_bits(peak.swap(0, Ordering::Relaxed)))
+    }
+}
+
+#[derive(Default)]
 struct StreamState {
     stop: AtomicBool,
     failed: AtomicBool,
@@ -171,6 +199,7 @@ struct StreamState {
     underruns: AtomicUsize,
     max_lead_us: AtomicUsize,
     master: AtomicU32,
+    peaks: PlaybackPeaks,
 }
 
 struct Transport {
@@ -343,6 +372,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
             let target = f32::from_bits(status.master.load(Ordering::Relaxed));
             let mut consumed = 0;
             let mut missed = false;
+            let mut peaks = [0.0; 2];
             for out in data.chunks_mut(channels) {
                 let frame = match consumer.pop() {
                     Ok(frame) => {
@@ -365,10 +395,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     }
                 };
                 gain += (target - gain).clamp(-1.0 / ramp, 1.0 / ramp);
-                let frame = frame.map(|sample| {
-                    let scaled = sample * gain;
-                    scaled.clamp(-1.0, 1.0)
-                });
+                let frame = apply_monitor_gain(frame, gain, &mut peaks);
                 if let [mono] = out {
                     *mono = T::from_sample((frame[0] + frame[1]) * 0.5);
                 } else {
@@ -380,6 +407,7 @@ fn build_output<T: SizedSample + FromSample<f32>>(
                     }
                 }
             }
+            status.peaks.record(peaks);
             status.consumed.fetch_add(consumed, Ordering::Relaxed);
             if missed {
                 status.underruns.fetch_add(1, Ordering::Relaxed);
@@ -390,6 +418,15 @@ fn build_output<T: SizedSample + FromSample<f32>>(
         },
         None,
     )?)
+}
+
+fn apply_monitor_gain(mut frame: Frame, gain: f32, peaks: &mut Frame) -> Frame {
+    for (sample, peak) in frame.iter_mut().zip(peaks) {
+        let scaled = *sample * gain;
+        *peak = peak.max(scaled.abs());
+        *sample = scaled.clamp(-1.0, 1.0);
+    }
+    frame
 }
 
 // The producer owns the mix and all render state. Device callbacks only consume frames.
@@ -562,6 +599,22 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use waverust_core::{Library, Pattern, built_in};
+
+    #[test]
+    fn playback_meter_captures_monitor_gain_and_peaks_before_clamping() {
+        let mut first = [0.0; 2];
+        assert_eq!(
+            apply_monitor_gain([2.5, -0.5], 0.5, &mut first),
+            [1.0, -0.25]
+        );
+        let mut second = [0.0; 2];
+        apply_monitor_gain([0.2, -0.8], 0.5, &mut second);
+        let meter = PlaybackPeaks::default();
+        meter.record(first);
+        meter.record(second);
+        assert_eq!(meter.take(), [1.25, 0.4]);
+        assert_eq!(meter.take(), [0.0; 2]);
+    }
 
     #[test]
     fn transport_starts_at_exact_sample_and_matches_offline_mix() {

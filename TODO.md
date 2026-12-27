@@ -185,14 +185,17 @@
 - [x] Add audio metadata extraction.
 - [ ] Improve handling of invalid or corrupted audio files.
 - [x] Add import and export progress indicators.
-- [x] Support cancellation of audio import and WAV export.
+- [x] Support cancellation of audio import and export.
 - [x] Add configurable WAV sample rates.
 - [x] Add 16-bit, 24-bit and 32-bit floating-point WAV export.
 - [x] Add optional dithering for integer PCM export.
 - [x] Add mono and stereo export options.
-- [x] Add export of selected tracks and timeline ranges.
+- [x] Export the mix, all tracks separately, or selected tracks separately, with optional timeline ranges.
+- [x] Add automatic gain and sample-peak protection for export.
+- [x] Add a live stereo playback peak meter.
 - [ ] Evaluate FLAC export.
-- [ ] Evaluate MP3 and Ogg Vorbis export using dedicated encoders.
+- [x] Add MP3 export using FFmpeg with libmp3lame.
+- [ ] Evaluate Ogg Vorbis export.
 - [x] Ask for confirmation before replacing the output file if rendered WAV samples clip.
 - [x] Keep offline rendering independent of the selected playback device.
 

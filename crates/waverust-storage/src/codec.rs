@@ -343,12 +343,12 @@ pub fn export(path: &Path, mix: &Mix) -> Result<()> {
     export_wav(path, mix, 0..mix.end, WavOptions::default(), |_, _| Ok(())).map(|_| ())
 }
 
-pub struct PreparedWav {
-    file: tempfile::NamedTempFile,
+pub struct PreparedAudio {
+    pub(crate) file: tempfile::NamedTempFile,
     pub peak: f32,
 }
 
-impl PreparedWav {
+impl PreparedAudio {
     pub fn persist_new(self, path: &Path) -> Result<()> {
         self.file.persist_noclobber(path)?;
         Ok(())
@@ -365,7 +365,7 @@ pub fn prepare_source(
     path: &Path,
     length: usize,
     render: impl FnOnce(&mut dyn FnMut(&[Frame]) -> Result<()>) -> Result<()>,
-) -> Result<(PreparedWav, Audio)> {
+) -> Result<(PreparedAudio, Audio)> {
     if length == 0 || length > MAX_FRAMES {
         return Err("Invalid rendered source length".into());
     }
@@ -398,7 +398,7 @@ pub fn prepare_source(
         return Err("Rendered source is incomplete".into());
     }
     Ok((
-        PreparedWav {
+        PreparedAudio {
             file: wav,
             peak: 0.0,
         },
@@ -410,7 +410,7 @@ pub fn prepare_source(
 pub struct ManagedSource {
     directory: tempfile::TempDir,
     path: std::path::PathBuf,
-    wav: PreparedWav,
+    wav: PreparedAudio,
 }
 
 impl ManagedSource {
@@ -466,8 +466,19 @@ pub fn prepare_wav(
     mix: &Mix,
     range: std::ops::Range<usize>,
     options: WavOptions,
+    progress: impl FnMut(usize, usize) -> Result<()>,
+) -> Result<PreparedAudio> {
+    prepare_wav_with_level(path, mix, range, options, false, progress)
+}
+
+pub(crate) fn prepare_wav_with_level(
+    path: &Path,
+    mix: &Mix,
+    range: std::ops::Range<usize>,
+    options: WavOptions,
+    auto_level: bool,
     mut progress: impl FnMut(usize, usize) -> Result<()>,
-) -> Result<PreparedWav> {
+) -> Result<PreparedAudio> {
     if range.is_empty()
         || range.end > MAX_FRAMES
         || ![44_100, 48_000, 88_200, 96_000].contains(&options.sample_rate)
@@ -494,34 +505,71 @@ pub fn prepare_wav(
         bits_per_sample: bits,
         sample_format: format,
     };
+    let total = if auto_level { frames * 2 } else { frames };
+    let gain = if auto_level {
+        let mut peak = 0.0_f32;
+        let mut energy = 0.0_f64;
+        let mut active_frames = 0;
+        render_export(
+            mix,
+            range.clone(),
+            options,
+            target,
+            &mut progress_for(&mut progress, 0, total),
+            |samples| {
+                let frame_peak = samples
+                    .iter()
+                    .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+                peak = peak.max(frame_peak);
+                if frame_peak > 0.001 {
+                    energy += samples
+                        .iter()
+                        .map(|&sample| f64::from(sample).powi(2))
+                        .sum::<f64>()
+                        / samples.len() as f64;
+                    active_frames += 1;
+                }
+                Ok(())
+            },
+        )?;
+        // Aim for -18 dBFS RMS on active audio. Use a single gain for the
+        // whole file, preserving transients and leaving 2 dB of peak headroom.
+        let rms = (energy / f64::from(active_frames.max(1))).sqrt() as f32;
+        let peak_ceiling = if mix.dynamics.limiter {
+            mix.dynamics.ceiling_db.min(-2.0)
+        } else {
+            -2.0
+        };
+        if rms > 0.0 {
+            (10.0_f32.powf(-18.0 / 20.0) / rms)
+                .min(10.0_f32.powf(6.0 / 20.0))
+                .min(10.0_f32.powf(peak_ceiling / 20.0) / peak)
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+
     let mut peak = 0.0_f32;
     let mut file = temporary(path)?;
     {
         let mut writer = hound::WavWriter::new(BufWriter::new(file.as_file_mut()), spec)?;
-        let mut block = [[0.0; 2]; BLOCK];
-        let mut converted = Vec::new();
-        let mut converter = (options.sample_rate != SAMPLE_RATE)
-            .then(|| Converter::new(SAMPLE_RATE, options.sample_rate, ResamplingQuality::High))
-            .transpose()?;
-        let mut dynamics = waverust_audio::dynamics::DynamicsProcessor::new(mix.dynamics);
-        let mut tracks = waverust_audio::mix::TrackMixState::default();
-        let mut written = 0;
         let mut random = 0x94d049bb_u32;
         let mut unit = || {
             random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (random >> 8) as f32 / 16_777_216.0
         };
-        let mut write_frames = |data: &[[f32; 2]],
-                                dynamics: &waverust_audio::dynamics::DynamicsProcessor|
-         -> Result<()> {
-            for &frame in data.iter().take(target - written) {
-                let frame = dynamics.protect_resampled_frame(frame);
-                let samples = if options.mono {
-                    [(frame[0] + frame[1]) * 0.5, 0.0]
-                } else {
-                    frame
-                };
-                for &sample in &samples[..usize::from(channels)] {
+        let offset = if auto_level { frames } else { 0 };
+        render_export(
+            mix,
+            range,
+            options,
+            target,
+            &mut progress_for(&mut progress, offset, total),
+            |samples| {
+                for &sample in samples {
+                    let sample = sample * gain;
                     peak = peak.max(sample.abs());
                     match options.encoding {
                         WavEncoding::Float32 => writer.write_sample(sample.clamp(-1.0, 1.0))?,
@@ -539,42 +587,117 @@ pub fn prepare_wav(
                         }
                     }
                 }
+                Ok(())
+            },
+        )?;
+        writer.finalize()?;
+    }
+    progress(total, total)?;
+    Ok(PreparedAudio { file, peak })
+}
+
+fn progress_for(
+    progress: &mut impl FnMut(usize, usize) -> Result<()>,
+    offset: usize,
+    total: usize,
+) -> impl FnMut(usize) -> Result<()> + '_ {
+    move |done| progress(offset + done, total)
+}
+
+fn render_export(
+    mix: &Mix,
+    range: std::ops::Range<usize>,
+    options: WavOptions,
+    target: usize,
+    mut progress: impl FnMut(usize) -> Result<()>,
+    mut write: impl FnMut(&[f32]) -> Result<()>,
+) -> Result<()> {
+    let mut block = [[0.0; 2]; BLOCK];
+    let mut converted = Vec::new();
+    let mut converter = (options.sample_rate != SAMPLE_RATE)
+        .then(|| Converter::new(SAMPLE_RATE, options.sample_rate, ResamplingQuality::High))
+        .transpose()?;
+    let mut dynamics = waverust_audio::dynamics::DynamicsProcessor::new(mix.dynamics);
+    let mut tracks = waverust_audio::mix::TrackMixState::default();
+    let mut written = 0;
+    let mut write_frames =
+        |data: &[Frame], dynamics: &waverust_audio::dynamics::DynamicsProcessor| -> Result<()> {
+            for &frame in data.iter().take(target - written) {
+                let frame = dynamics.protect_resampled_frame(frame);
+                if options.mono {
+                    write(&[(frame[0] + frame[1]) * 0.5])?;
+                } else {
+                    write(&frame)?;
+                }
                 written += 1;
             }
             Ok(())
         };
-        for start in range.clone().step_by(BLOCK) {
-            progress(start - range.start, frames)?;
-            let count = (range.end - start).min(BLOCK);
-            mix.render_with_state(start, &mut block[..count], &mut tracks)?;
-            dynamics.process(&mut block[..count]);
-            if let Some(converter) = &mut converter {
-                for &frame in &block[..count] {
-                    converter.push(frame, &mut converted)?;
-                }
-                write_frames(&converted, &dynamics)?;
-                converted.clear();
-            } else {
-                write_frames(&block[..count], &dynamics)?;
-            }
-        }
+    for start in range.clone().step_by(BLOCK) {
+        progress(start - range.start)?;
+        let count = (range.end - start).min(BLOCK);
+        mix.render_with_state(start, &mut block[..count], &mut tracks)?;
+        dynamics.process(&mut block[..count]);
         if let Some(converter) = &mut converter {
-            // A padded block emits the tail delayed by the interpolation window.
+            for &frame in &block[..count] {
+                converter.push(frame, &mut converted)?;
+            }
+            write_frames(&converted, &dynamics)?;
+            converted.clear();
+        } else {
+            write_frames(&block[..count], &dynamics)?;
+        }
+    }
+    if let Some(converter) = &mut converter {
+        // Padded blocks emit the tail delayed by the interpolation window.
+        for _ in 0..2 {
             converter.flush(&mut converted)?;
             write_frames(&converted, &dynamics)?;
             converted.clear();
-            converter.flush(&mut converted)?;
-            write_frames(&converted, &dynamics)?;
         }
-        writer.finalize()?;
     }
-    progress(frames, frames)?;
-    Ok(PreparedWav { file, peak })
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_export_level_cuts_loud_audio_and_limits_boost() -> Result<()> {
+        use std::{path::PathBuf, sync::Arc};
+        use waverust_core::{Clip, Library, Session, Track};
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("Level.wav");
+        let source = PathBuf::from("synthetic.wav");
+        let mut track = Track::new("Track".into(), 0);
+        track.clips.push(Clip::new(source.clone(), 0, 0, 4096));
+        let session = Session::with_tracks(vec![track.clone(), track]);
+        let options = WavOptions {
+            encoding: WavEncoding::Float32,
+            ..WavOptions::default()
+        };
+        let ceiling = 10.0_f32.powf(-2.0 / 20.0);
+        for (input, expected) in [
+            (0.8, ceiling),
+            (0.01, 0.02 * 10.0_f32.powf(6.0 / 20.0)),
+            (0.0, 0.0),
+        ] {
+            let mut frames = vec![[input * 0.01, 0.0]; 4096];
+            frames[2048] = [input, -input * 0.5];
+            let audio = Library::from([(source.clone(), Arc::new(Audio::new(frames)))]);
+            let mix = Mix::new(&session, &audio);
+            let output =
+                prepare_wav_with_level(&path, &mix, 0..mix.end, options, true, |_, _| Ok(()))?;
+            assert!((output.peak - expected).abs() < 0.0001, "{}", output.peak);
+            output.persist(&path)?;
+            let decoded = decode(&path, MAX_FRAMES)?;
+            let frame = decoded.read_range(2048..2049)?[0];
+            assert!((frame[0] - expected).abs() < 0.0001);
+            assert!((frame[1] + expected * 0.5).abs() < 0.0001);
+        }
+        Ok(())
+    }
 
     #[test]
     fn master_limiter_protects_overlapping_clips_in_resampled_export() -> Result<()> {

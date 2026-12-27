@@ -5,7 +5,7 @@ use crate::{
 };
 use std::sync::mpsc;
 use waverust_audio::{AudioEngine, Mix};
-use waverust_core::{Clip, MAX_FRAMES, display_name};
+use waverust_core::{Clip, Frame, MAX_FRAMES, display_name};
 
 impl Studio {
     pub fn update_mix(&mut self) {
@@ -23,6 +23,16 @@ impl Studio {
                 &self.audio,
                 self.preferences.auto_crossfade,
             ));
+        }
+    }
+
+    pub fn take_playback_peaks(&self) -> Frame {
+        if self.playing {
+            self.output
+                .as_deref()
+                .map_or([0.0; 2], AudioEngine::take_playback_peaks)
+        } else {
+            [0.0; 2]
         }
     }
 
@@ -216,13 +226,13 @@ impl Studio {
                 self.update_mix();
                 self.set_status("Rendered clip ready");
             }
-            Ok(Job::ExportReady(path, wav)) => {
-                let clips = wav.peak > 1.0;
-                self.export_warning = Some((path, wav));
+            Ok(Job::ExportReady(export)) => {
+                let clips = export.peak() > 1.0;
+                self.export_warning = Some(export);
                 if clips {
-                    self.set_status("WAV export is waiting for clipping confirmation");
+                    self.set_status("Export is waiting for clipping confirmation");
                 } else {
-                    self.finish_wav_export(true);
+                    self.finish_export(true);
                 }
             }
         }

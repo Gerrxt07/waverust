@@ -2,6 +2,7 @@ pub mod commands;
 pub mod editing;
 pub mod effects;
 pub mod events;
+mod export;
 pub mod jobs;
 mod merge;
 pub mod playback;
@@ -11,6 +12,7 @@ pub mod spectrogram;
 pub mod state;
 
 pub use events::AppEvent;
+pub use export::ExportScope;
 pub use jobs::{ImportTarget, Job};
 pub use ports::{
     AudioOpener, DialogService, FnNotifier, NoopDialogs, NoopNotifier, RepaintNotifier,
