@@ -19,6 +19,7 @@ pub enum Action {
     Split,
     MergeClips,
     SeparateStems,
+    SampleBuilder,
     TrimStart,
     TrimEnd,
     Delete,
@@ -47,7 +48,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::Import,
         Self::Open,
         Self::OpenRelink,
@@ -64,6 +65,7 @@ impl Action {
         Self::Split,
         Self::MergeClips,
         Self::SeparateStems,
+        Self::SampleBuilder,
         Self::TrimStart,
         Self::TrimEnd,
         Self::Delete,
@@ -109,6 +111,7 @@ impl Action {
             Self::Split => "Split at playhead",
             Self::MergeClips => "Merge clips",
             Self::SeparateStems => "Separate into stems",
+            Self::SampleBuilder => "Sample Builder…",
             Self::TrimStart => "Trim start to playhead",
             Self::TrimEnd => "Trim end to playhead",
             Self::Delete => "Delete clip",
@@ -344,6 +347,7 @@ pub struct Preferences {
     pub dark_colors: Appearance,
     pub theme_colors: BTreeMap<Theme, Appearance>,
     pub show_beat_grid: bool,
+    pub single_track_stems: bool,
     pub show_playback_meter: bool,
     pub follow_playhead_on_play: bool,
     pub detect_import_tempo: bool,
@@ -385,6 +389,7 @@ impl Default for Preferences {
             dark_colors: Theme::Dark.colors(),
             theme_colors: BTreeMap::new(),
             show_beat_grid: true,
+            single_track_stems: true,
             show_playback_meter: true,
             follow_playhead_on_play: true,
             detect_import_tempo: true,

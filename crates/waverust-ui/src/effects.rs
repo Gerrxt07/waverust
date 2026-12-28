@@ -1,3 +1,4 @@
+use crate::locale::text as tr;
 use crate::widgets::fader;
 use eframe::egui;
 use waverust_app::{FadeSide, Studio, effects::EffectEdit};
@@ -55,29 +56,33 @@ pub fn show(ctx: &egui::Context, studio: &mut Studio) {
     };
     let mut effects = track.effects;
     let mut open = true;
-    egui::Window::new(format!("Effects · {}", track.name))
-        .id(id)
-        .open(&mut open)
-        .collapsible(false)
-        .default_pos(egui::pos2(crate::theme::TRACK_HEADER_W + 8.0, 120.0))
-        .default_width(345.0)
-        .default_height(345.0)
-        .vscroll(true)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut panel.clip_tab, false, "Track");
-                ui.selectable_value(&mut panel.clip_tab, true, "Clip");
-            });
-            ui.separator();
-            ui.add_enabled_ui(studio.pending.is_none(), |ui| {
-                if panel.clip_tab {
-                    clip_panel(ui, studio, &mut panel);
-                } else {
-                    let drag = track_controls(ui, &mut effects);
-                    studio.edit_track_effects(panel.track, effects, drag);
-                }
-            });
+    egui::Window::new(format!(
+        "{} · {}",
+        crate::locale::translate(studio.preferences.language, "Effects"),
+        track.name
+    ))
+    .id(id)
+    .open(&mut open)
+    .collapsible(false)
+    .default_pos(egui::pos2(crate::theme::TRACK_HEADER_W + 8.0, 120.0))
+    .default_width(345.0)
+    .default_height(345.0)
+    .vscroll(true)
+    .show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut panel.clip_tab, false, tr(ui, "Track"));
+            ui.selectable_value(&mut panel.clip_tab, true, "Clip");
         });
+        ui.separator();
+        ui.add_enabled_ui(studio.pending.is_none(), |ui| {
+            if panel.clip_tab {
+                clip_panel(ui, studio, &mut panel);
+            } else {
+                let drag = track_controls(ui, &mut effects);
+                studio.edit_track_effects(panel.track, effects, drag);
+            }
+        });
+    });
     if open {
         ctx.data_mut(|data| data.insert_temp(id, panel));
     } else {
@@ -117,19 +122,19 @@ fn clip_panel(ui: &mut egui::Ui, studio: &mut Studio, panel: &mut Panel) {
         }
         ui.push_id(clip_id, |ui| clip_controls(ui, studio, clip_id, range));
     } else {
-        ui.label("This track has no clips.");
+        ui.label(tr(ui, "This track has no clips."));
     }
     if range.is_some() {
         ui.separator();
-        ui.heading("Timeline selection");
+        ui.heading(tr(ui, "Timeline selection"));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Fade in").clicked() {
+            if ui.button(tr(ui, "Fade in")).clicked() {
                 studio.fade_selection(FadeSide::In);
             }
-            if ui.button("Fade out").clicked() {
+            if ui.button(tr(ui, "Fade out")).clicked() {
                 studio.fade_selection(FadeSide::Out);
             }
-            if ui.button("Insert silent clip").clicked() {
+            if ui.button(tr(ui, "Insert silent clip")).clicked() {
                 studio.generate_silence();
             }
         });
@@ -165,7 +170,7 @@ fn clip_controls(
 ) {
     let Some(clip) = studio.clip(id) else { return };
     if clip.path == std::path::Path::new(waverust_core::model::GENERATED_SILENCE) {
-        ui.label("Generated silence");
+        ui.label(tr(ui, "Generated silence"));
         return;
     }
     let mut effects = clip.effects.clone();
@@ -180,18 +185,22 @@ fn clip_controls(
             true,
             egui::Slider::new(&mut effects.gain_db, -60.0..=60.0)
                 .suffix(" dB")
-                .text("Clip gain"),
+                .text(tr(ui, "Clip gain")),
         );
         let mut changed = gain.changed();
         let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
         ui.horizontal_wrapped(|ui| {
-            changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
-            changed |= ui.checkbox(&mut effects.silent, "Silence").changed();
             changed |= ui
-                .checkbox(&mut effects.logarithmic_fades, "Logarithmic fades")
+                .checkbox(&mut effects.reversed, tr(ui, "Reverse"))
+                .changed();
+            changed |= ui
+                .checkbox(&mut effects.silent, tr(ui, "Silence"))
+                .changed();
+            changed |= ui
+                .checkbox(&mut effects.logarithmic_fades, tr(ui, "Logarithmic fades"))
                 .changed();
         });
-        ui.collapsing("3-band EQ", |ui| {
+        ui.collapsing(tr(ui, "3-band EQ"), |ui| {
             for (index, (db, label)) in effects
                 .eq_db
                 .iter_mut()
@@ -206,11 +215,11 @@ fn clip_controls(
                 }
             }
         });
-        ui.collapsing("Noise reduction", |ui| {
+        ui.collapsing(tr(ui, "Noise reduction"), |ui| {
             if ui
                 .add_enabled(
                     range.is_some(),
-                    egui::Button::new("Capture noise from selection"),
+                    egui::Button::new(tr(ui, "Capture noise from selection")),
                 )
                 .clicked()
             {
@@ -220,7 +229,9 @@ fn clip_controls(
                     studio.set_status("Select at least 22 ms of noise within the source clip.");
                 }
             }
-            if !editor.profile.is_empty() && ui.button("Use captured noise profile").clicked() {
+            if !editor.profile.is_empty()
+                && ui.button(tr(ui, "Use captured noise profile")).clicked()
+            {
                 effects.noise_profile.clone_from(&editor.profile);
                 effects.noise_strength = 0.5;
                 changed = true;
@@ -230,14 +241,14 @@ fn clip_controls(
                     ui,
                     true,
                     egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0)
-                        .text("Noise reduction"),
+                        .text(tr(ui, "Noise reduction")),
                 );
                 if noise.changed() {
                     changed = true;
                     gesture =
                         (noise.dragged() || noise.drag_stopped()).then_some(Gesture::ClipNoise(id));
                 }
-                ui.collapsing("Noise spectrum", |ui| {
+                ui.collapsing(tr(ui, "Noise spectrum"), |ui| {
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(180.0, 56.0), egui::Sense::hover());
                     let peak = effects
@@ -265,26 +276,26 @@ fn clip_controls(
             studio.edit_clip_effects_grouped(id, EffectEdit::Parameters(effects), None, gesture);
         }
         if ui
-            .button("Crossfade")
-            .on_hover_text("Shift-select two overlapping clips to crossfade across tracks. With one clip selected, use the previous overlap on its track.")
+            .button(tr(ui, "Crossfade"))
+            .on_hover_text(tr(ui, "Shift-select two overlapping clips to crossfade across tracks. With one clip selected, use the previous overlap on its track."))
             .clicked()
         {
             studio.crossfade_clip(id);
         }
         ui.separator();
-        ui.collapsing("Stretch and pitch", |ui| {
+        ui.collapsing(tr(ui, "Stretch and pitch"), |ui| {
             ui.add(
                 egui::DragValue::new(&mut editor.stretch_percent)
                     .range(25.0..=400.0)
                     .fixed_decimals(4)
                     .speed(0.01)
-                    .suffix(" % length"),
+                    .suffix(tr(ui, " % length")),
             );
             ui.add(
                 egui::DragValue::new(&mut editor.semitones)
                     .range(-12.0..=12.0)
                     .speed(0.1)
-                    .suffix(" semitones"),
+                    .suffix(tr(ui, " semitones")),
             );
             let length = (source_length as f64 * editor.stretch_percent / 100.0)
                 .round()
@@ -293,11 +304,11 @@ fn clip_controls(
                 "{:.3} s",
                 length as f64 / f64::from(waverust_core::SAMPLE_RATE)
             ));
-            if ui.button("Render to new WAV…").clicked()
+            if ui.button(tr(ui, "Render to new WAV…")).clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .set_title("Save rendered clip")
-                    .set_file_name("Rendered clip.wav")
-                    .add_filter("WAV audio", &["wav"])
+                    .set_title(tr(ui, "Save rendered clip"))
+                    .set_file_name(tr(ui, "Rendered clip.wav"))
+                    .add_filter(tr(ui, "WAV audio"), &["wav"])
                     .save_file()
             {
                 let path = if path
@@ -314,17 +325,20 @@ fn clip_controls(
             }
         });
         ui.separator();
-        ui.label(if range.is_some() {
-            "Selected range on this track"
-        } else {
-            "Entire clip"
-        });
+        ui.label(tr(
+            ui,
+            if range.is_some() {
+                "Selected range on this track"
+            } else {
+                "Entire clip"
+            },
+        ));
         fader(
             ui,
             true,
             egui::Slider::new(&mut editor.target_dbfs, -30.0..=0.0).suffix(" dBFS"),
         );
-        if ui.button("Normalize peak").clicked() {
+        if ui.button(tr(ui, "Normalize peak")).clicked() {
             studio.edit_clip_effects(id, EffectEdit::Normalize(editor.target_dbfs), range);
         }
         fader(
@@ -332,15 +346,18 @@ fn clip_controls(
             true,
             egui::Slider::new(&mut editor.delta_db, -24.0..=24.0).suffix(" dB"),
         );
-        if ui.button("Apply gain change").clicked() {
+        if ui.button(tr(ui, "Apply gain change")).clicked() {
             studio.edit_clip_effects(id, EffectEdit::Amplify(editor.delta_db), range);
         }
         if ui
-            .button(if range.is_some() {
-                "Silence range"
-            } else {
-                "Silence clip"
-            })
+            .button(tr(
+                ui,
+                if range.is_some() {
+                    "Silence range"
+                } else {
+                    "Silence clip"
+                },
+            ))
             .clicked()
         {
             studio.edit_clip_effects(id, EffectEdit::Silence, range);
@@ -350,21 +367,21 @@ fn clip_controls(
 }
 
 pub fn dynamics_controls(ui: &mut egui::Ui, settings: &mut Dynamics) -> bool {
-    ui.checkbox(&mut settings.compressor, "Compressor");
+    ui.checkbox(&mut settings.compressor, tr(ui, "Compressor"));
     let mut drag = false;
     ui.add_enabled_ui(settings.compressor, |ui| {
         let threshold = fader(
             ui,
             true,
             egui::Slider::new(&mut settings.threshold_db, -60.0..=0.0)
-                .text("Threshold")
+                .text(tr(ui, "Threshold"))
                 .suffix(" dBFS"),
         );
         let ratio = fader(
             ui,
             true,
             egui::Slider::new(&mut settings.ratio, 1.0..=20.0)
-                .text("Ratio")
+                .text(tr(ui, "Ratio"))
                 .suffix(":1"),
         );
         drag |= threshold.dragged()
@@ -373,12 +390,12 @@ pub fn dynamics_controls(ui: &mut egui::Ui, settings: &mut Dynamics) -> bool {
             || ratio.drag_stopped();
     });
     ui.separator();
-    ui.checkbox(&mut settings.limiter, "Limiter");
+    ui.checkbox(&mut settings.limiter, tr(ui, "Limiter"));
     let ceiling = fader(
         ui,
         settings.limiter,
         egui::Slider::new(&mut settings.ceiling_db, -12.0..=0.0)
-            .text("Ceiling")
+            .text(tr(ui, "Ceiling"))
             .suffix(" dBFS"),
     );
     drag |= ceiling.dragged() || ceiling.drag_stopped();
@@ -387,7 +404,7 @@ pub fn dynamics_controls(ui: &mut egui::Ui, settings: &mut Dynamics) -> bool {
 
 fn track_controls(ui: &mut egui::Ui, effects: &mut TrackEffects) -> bool {
     let mut drag = false;
-    egui::CollapsingHeader::new("3-band EQ")
+    egui::CollapsingHeader::new(tr(ui, "3-band EQ"))
         .default_open(true)
         .show(ui, |ui| {
             for (db, label) in effects.eq_db.iter_mut().zip(["Low", "Mid", "High"]) {
@@ -396,7 +413,7 @@ fn track_controls(ui: &mut egui::Ui, effects: &mut TrackEffects) -> bool {
             }
         });
     ui.separator();
-    egui::CollapsingHeader::new("Dynamics")
+    egui::CollapsingHeader::new(tr(ui, "Dynamics"))
         .default_open(true)
         .show(ui, |ui| {
             drag |= dynamics_controls(ui, &mut effects.dynamics);
@@ -410,6 +427,6 @@ fn eq_fader(ui: &mut egui::Ui, db: &mut f32, label: &str) -> egui::Response {
         true,
         egui::Slider::new(db, -18.0..=18.0)
             .suffix(" dB")
-            .text(label),
+            .text(tr(ui, label)),
     )
 }

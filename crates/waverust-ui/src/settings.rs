@@ -256,7 +256,7 @@ fn general(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
         setting(
             ui,
             palette,
-            t("Settings language", "Sprache der Einstellungen"),
+            t("Interface language", "Sprache der Oberfläche"),
             t(
                 "Switch between English and German.",
                 "Wechsle zwischen Englisch und Deutsch.",
@@ -410,6 +410,18 @@ fn general(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
             }
         },
     );
+    section(ui, palette, t("Stem separation", "Stem-Trennung"), |ui| {
+        changed |= described_toggle(
+            ui,
+            palette,
+            t("Single-track stems", "Stems als eine Spur anzeigen"),
+            t(
+                "Collapse each song’s stems under its original track. Expand the track to edit them.",
+                "Klappe die Stems unter der Originalspur ein. Klappe die Spur auf, um die Stems zu bearbeiten.",
+            ),
+            &mut studio.preferences.single_track_stems,
+        );
+    });
     section(ui, palette, t("Project files", "Projektdateien"), |ui| {
         changed |= described_toggle(
             ui,
@@ -818,9 +830,10 @@ impl Category {
             Play | Stop => Self::Playback,
             AddTrack | RemoveTrack => Self::Tracks,
             Analyze | Spectrogram | Settings | ZoomIn | ZoomOut | ZoomFit => Self::View,
-            Split | MergeClips | SeparateStems | TrimStart | TrimEnd | Delete | Copy | Paste
-            | Duplicate | Undo | Redo | SetBeat | Snap | Cut | Crop | RippleDelete | ClearRange
-            | RangeTool | NudgeLeft | NudgeRight | NudgeBack | NudgeForward => Self::Editing,
+            Split | MergeClips | SeparateStems | SampleBuilder | TrimStart | TrimEnd | Delete
+            | Copy | Paste | Duplicate | Undo | Redo | SetBeat | Snap | Cut | Crop
+            | RippleDelete | ClearRange | RangeTool | NudgeLeft | NudgeRight | NudgeBack
+            | NudgeForward => Self::Editing,
         }
     }
 }
@@ -847,6 +860,7 @@ pub(crate) fn action_label(action: Action, lang: Language) -> &'static str {
         Split => "Am Abspielkopf teilen",
         MergeClips => "Clips verbinden",
         SeparateStems => "In Stems aufteilen",
+        SampleBuilder => "Sample-Baukasten…",
         TrimStart => "Anfang bis zum Abspielkopf kürzen",
         TrimEnd => "Ende bis zum Abspielkopf kürzen",
         Delete => "Clip löschen",
@@ -1043,7 +1057,7 @@ mod tests {
                 let control = top(label).unwrap_or_else(|| panic!("Missing control: {label}"));
                 if page == Page::General {
                     let language_row =
-                        top(language.text("Settings language", "Sprache der Einstellungen"))
+                        top(language.text("Interface language", "Sprache der Oberfläche"))
                             .expect("Missing language control");
                     let heading = top(page.title(language)).expect("Missing page heading");
                     assert!(

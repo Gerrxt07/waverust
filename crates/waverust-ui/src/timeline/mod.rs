@@ -1,6 +1,8 @@
+use crate::locale::text as tr;
 use waverust_core::history::Gesture;
 mod drag_preview;
 pub mod grid;
+mod stem_rows;
 pub mod waveform;
 
 use crate::{
@@ -148,7 +150,7 @@ pub fn arrangement(
     root_painter.text(
         pos2(corner.left() + 12.0, corner.center().y),
         Align2::LEFT_CENTER,
-        "Tracks",
+        tr(ui, "Tracks"),
         FontId::proportional(11.5),
         palette.muted,
     );
@@ -194,7 +196,10 @@ pub fn arrangement(
     // Ruler interactions happen outside the scrolling track area so the ruler stays fixed.
     let ruler_response = ui
         .interact(ruler, ui.id().with("ruler"), Sense::click_and_drag())
-        .on_hover_text("Click to seek. Drag to select a time range on the active track.");
+        .on_hover_text(tr(
+            ui,
+            "Click to seek. Drag to select a time range on the active track.",
+        ));
     let mut drag_range = None;
     let mut finish_range = false;
     let mut seek = None;
@@ -226,7 +231,18 @@ pub fn arrangement(
         && drop_position.is_some_and(|position| cancel_zone.contains(position));
     let drop_hover = drop_position.filter(|_| drop_enabled && !cancel_drop_here);
 
-    let count = studio.session.tracks.len();
+    let expanded_key = egui::Id::new("expanded_stem_tracks");
+    let mut expanded = ui
+        .data(|data| {
+            data.get_temp::<std::collections::BTreeSet<waverust_core::TrackId>>(expanded_key)
+        })
+        .unwrap_or_default();
+    let track_rows = stem_rows::StemRows::new(
+        &studio.session,
+        studio.preferences.single_track_stems,
+        &expanded,
+    );
+    let count = track_rows.rows.len();
     let mut import_target = None;
     let mut remove_track = None;
     let mut selected: Option<(usize, Option<ClipId>, Option<usize>)> = None;
@@ -274,8 +290,9 @@ pub fn arrangement(
             let first_visible = ((clip_bounds.top() - rows_top) / ROW).floor() as usize;
             let end_visible = (((clip_bounds.bottom() - rows_top) / ROW).ceil() as usize).min(count);
             let visible = first_visible..end_visible;
-            for row in visible.clone() {
-                let y = rows_top + row as f32 * ROW;
+            for position in visible.clone() {
+                let row = track_rows.rows[position];
+                let y = rows_top + position as f32 * ROW;
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
                 let track = &studio.session.tracks[row];
                 let audible = track.is_audible(solo_active);
@@ -316,8 +333,9 @@ pub fn arrangement(
                 );
             }
 
-            for row in visible {
-                let y = rows_top + row as f32 * ROW;
+            for position in visible {
+                let row = track_rows.rows[position];
+                let y = rows_top + position as f32 * ROW;
                 let lane = Rect::from_min_size(pos2(x, y), vec2(timeline_width, ROW));
                 let header = Rect::from_min_size(pos2(full.left(), y), vec2(HEADER, ROW));
                 if !ui.is_rect_visible(header.union(lane)) {
@@ -372,10 +390,11 @@ pub fn arrangement(
                     ui.id().with(("track_header", track_id)),
                     Sense::click_and_drag(),
                 );
-                if prefs_reorder && !pending && header_response.drag_started() {
+                let can_reorder = prefs_reorder && track_rows.parent(row).is_none();
+                if can_reorder && !pending && header_response.drag_started() {
                     studio.track_drag = Some(track_id);
                 }
-                if prefs_reorder && header_response.hovered() && studio.track_drag.is_none() {
+                if can_reorder && header_response.hovered() && studio.track_drag.is_none() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                 }
 
@@ -389,8 +408,9 @@ pub fn arrangement(
                 let mut changed = false;
 
                 // Row number (doubles as "select all clips on this track").
+                let indent = if track_rows.parent(row).is_some() { 8.0 } else { 0.0 };
                 let number_rect = Rect::from_min_size(
-                    pos2(header.left() + 12.0, header.top() + 5.0),
+                    pos2(header.left() + 12.0 + indent, header.top() + 5.0),
                     vec2(24.0, 16.0),
                 );
                 let number_response = ui.interact(
@@ -422,7 +442,7 @@ pub fn arrangement(
                 painter.text(
                     number_rect.center(),
                     Align2::CENTER_CENTER,
-                    format!("{:02}", row + 1),
+                    format!("{:02}", position + 1),
                     FontId::monospace(10.5),
                     if header_selected {
                         palette.text
@@ -431,7 +451,7 @@ pub fn arrangement(
                     },
                 );
                 let number_response = number_response.on_hover_text(
-                    "Select all clips on this track · Shift-click to add or remove a track · Drag the header to reorder",
+                    tr(ui, "Select all clips on this track · Shift-click to add or remove a track · Drag the header to reorder"),
                 );
                 if number_response.clicked() && !pending {
                     selected = Some((row, None, None));
@@ -439,7 +459,7 @@ pub fn arrangement(
 
                 // Track name field.
                 let name_rect = Rect::from_min_max(
-                    pos2(header.left() + 40.0, header.top() + 4.0),
+                    pos2(header.left() + 40.0 + indent, header.top() + 4.0),
                     pos2(header.right() - 28.0, header.top() + 24.0),
                 );
                 let mut name_ui = ui.new_child(
@@ -467,7 +487,7 @@ pub fn arrangement(
                                 .font(FontId::proportional(12.0))
                                 .desired_width(name_rect.width() - 4.0),
                         )
-                        .on_hover_text("Track name")
+                        .on_hover_text(tr(ui, "Track name"))
                         .changed();
                 });
 
@@ -490,7 +510,7 @@ pub fn arrangement(
                         .max_rect(mute_rect)
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                if mini_badge(&mut mute_ui, &palette, "M", mute, palette.mute, "Mute").clicked()
+                if mini_badge(&mut mute_ui, &palette, "M", mute, palette.mute, tr(ui, "Mute")).clicked()
                     && !pending
                 {
                     mute = !mute;
@@ -514,7 +534,7 @@ pub fn arrangement(
                         ui.id().with(("track_remove", track_id)),
                         Sense::click(),
                     )
-                    .on_hover_text("Remove track");
+                    .on_hover_text(tr(ui, "Remove track"));
                 if remove_response.hovered() && !pending {
                     painter.rect_filled(
                         remove_rect,
@@ -538,15 +558,36 @@ pub fn arrangement(
                 }
 
                 // Track status.
+                if let Some(&stems) = track_rows.counts.get(&row) {
+                    let open = expanded.contains(&track_id);
+                    let mut group_ui = ui.new_child(UiBuilder::new()
+                        .id_salt(("stem_expand", track_id))
+                        .max_rect(Rect::from_min_size(pos2(header.left() + 61.0, header.top() + 27.0), vec2(81.0, 20.0)))
+                        .layout(Layout::left_to_right(Align::Center)));
+                    group_ui.spacing_mut().interact_size.y = 20.0;
+                    group_ui.spacing_mut().button_padding = vec2(4.0, 1.0);
+                    let label = format!("{} {stems} Stems", if open { "▾" } else { "▸" });
+                    if group_ui.button(label).on_hover_text(tr(ui, if open { "Collapse stem tracks" } else { "Expand stem tracks" })).clicked() {
+                        if open {
+                            expanded.remove(&track_id);
+                            if track_rows.parent(studio.active_track_index()) == Some(row) {
+                                selected = Some((row, None, None));
+                            }
+                        } else {
+                            expanded.insert(track_id);
+                        }
+                    }
+                }
                 let tag = if mute {
-                    "Muted".to_string()
+                    tr(ui, "Muted").to_string()
                 } else if !audible {
-                    "Solo excluded".to_string()
+                    tr(ui, "Solo excluded").to_string()
                 } else if clip_count == 1 {
-                    "1 clip".to_string()
+                    tr(ui, "1 clip").to_string()
                 } else {
-                    format!("{clip_count} clips")
+                    format!("{clip_count} {}", tr(ui, "clips"))
                 };
+                if !track_rows.counts.contains_key(&row) {
                 painter.text(
                     pos2(header.left() + 62.0, header.top() + 37.0),
                     Align2::LEFT_CENTER,
@@ -554,6 +595,7 @@ pub fn arrangement(
                     FontId::proportional(10.5),
                     palette.muted,
                 );
+                }
                 let color_row_height = 18.0;
                 let color_row_top = header.top() + 102.0;
                 let gain_rect = Rect::from_min_size(
@@ -567,7 +609,7 @@ pub fn arrangement(
                         .layout(Layout::left_to_right(Align::Center)),
                 );
                 let mut gain_db = if gain == 0.0 { -20.0 } else { 20.0 * gain.log10() };
-                gain_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new("Gain").size(10.5).color(palette.muted)));
+                gain_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new(tr(ui, "Gain")).size(10.5).color(palette.muted)));
                 let gain_response = fader(
                     &mut gain_ui, !pending,
                     egui::Slider::new(&mut gain_db, -20.0..=20.0)
@@ -586,7 +628,7 @@ pub fn arrangement(
                 } else {
                     format!("{:+.0} dB", 20.0 * gain.log10())
                 };
-                gain_response.on_hover_text(format!("Track gain: {gain_text}"));
+                gain_response.on_hover_text(format!("{}: {gain_text}", tr(ui, "Track gain")));
                 gain_ui.label(RichText::new(gain_text).monospace().size(10.5));
 
                 // Track and waveform color pickers.
@@ -606,14 +648,14 @@ pub fn arrangement(
                     .add_enabled_ui(!pending, |ui| {
                         let a = ui
                             .color_edit_button_srgb(&mut track_color)
-                            .on_hover_text("Track and clip color")
+                            .on_hover_text(tr(ui, "Track and clip color"))
                             .changed();
                         let b = ui
                             .color_edit_button_srgb(&mut waveform_color)
-                            .on_hover_text("Waveform color")
+                            .on_hover_text(tr(ui, "Waveform color"))
                             .changed();
                         ui.label(
-                            RichText::new("Track / Wave")
+                            RichText::new(tr(ui, "Track / Wave"))
                                 .color(palette.muted)
                                 .size(10.0),
                         );
@@ -628,12 +670,12 @@ pub fn arrangement(
                         .max_rect(effects_rect).layout(Layout::left_to_right(Align::Center)),
                 );
                 let fx_color = if track.effects.active() { palette.accent } else { palette.text };
-                let fx_label = if track.effects.active() { "FX • On" } else { "FX" };
+                let fx_label = if track.effects.active() { format!("FX • {}", tr(ui, "On")) } else { "FX".to_owned() };
                 let fx_button = egui::Button::new(RichText::new(fx_label).strong().color(fx_color))
                     .min_size(effects_rect.size())
                     .selected(fx_track == Some(track_id));
                 let fx = effects_ui.add_enabled(!pending, fx_button)
-                    .on_hover_text("Open track and clip effects");
+                    .on_hover_text(tr(ui, "Open track and clip effects"));
                 control_feedback(&effects_ui, &fx, palette.accent);
                 if fx.clicked() {
                     crate::effects::toggle(ui.ctx(), track_id);
@@ -643,14 +685,14 @@ pub fn arrangement(
                         .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 76.0), vec2(HEADER - 24.0, 20.0)))
                         .layout(Layout::left_to_right(Align::Center)),
                 );
-                pan_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new("Pan").size(10.5).color(palette.muted)));
+                pan_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new(tr(ui, "Pan")).size(10.5).color(palette.muted)));
                 let pan_response = fader(&mut pan_ui, !pending, egui::Slider::new(&mut pan, -1.0..=1.0).step_by(0.01).show_value(false))
-                    .on_hover_text("Stereo balance · left / center / right");
+                    .on_hover_text(tr(ui, "Stereo balance · left / center / right"));
                 if pan_response.changed() {
                     changed = true;
                     gesture = (pan_response.dragged() || pan_response.drag_stopped()).then_some(Gesture::TrackPan(track_id));
                 }
-                let pan_text = if pan == 0.0 { "Center".to_owned() } else {
+                let pan_text = if pan == 0.0 { tr(ui, "Center").to_owned() } else {
                     format!("{} {:02.0}%", if pan < 0.0 { "L" } else { "R" }, pan.abs() * 100.0)
                 };
                 pan_ui.label(RichText::new(pan_text).monospace().size(10.5));
@@ -758,11 +800,11 @@ pub fn arrangement(
                     };
                     let handles = fade_handles(header_bottom, axis, clip.start, clip.length, fade_in, fade_out);
                     let response = ui.interact(hitbox, ui.id().with(("clip", clip.id)), Sense::click_and_drag());
-                    let response = response.on_hover_text(if studio.range_tool {
+                    let response = response.on_hover_text(tr(ui, if studio.range_tool {
                         "Drag the clip header to move · Drag the waveform to select time · Shift-click to group"
                     } else {
                         "Drag to move · Drag a fade handle to adjust · Shift-click to group · Alt-drag for free placement"
-                    });
+                    }));
                     response.context_menu(|ui| {
                         crate::clip_name::menu(ui, studio, clip.id);
                         let label = crate::settings::action_label(Action::SeparateStems, studio.preferences.language);
@@ -832,7 +874,7 @@ pub fn arrangement(
                 }
 
                 // Automatic crossfade X over overlapping clips on this track.
-                if studio.preferences.auto_crossfade && track.clips.len() > 1 {
+                if studio.preferences.auto_crossfade && !track.one_shots && track.clips.len() > 1 {
                     let cross_painter = painter.with_clip_rect(lane.intersect(ui.clip_rect()));
                     for i in 0..track.clips.len() {
                         for j in i + 1..track.clips.len() {
@@ -900,13 +942,13 @@ pub fn arrangement(
                 painter.with_clip_rect(card).text(
                     card.center(),
                     Align2::CENTER_CENTER,
-                    if new_hover {
+                    tr(ui, if new_hover {
                         "Release to create a track"
                     } else if count == 0 {
                         "Drop audio here to get started"
                     } else {
                         "Drop audio or a clip here"
-                    },
+                    }),
                     FontId::proportional(11.5),
                     palette.muted.lerp_to_gamma(palette.text, new_amount),
                 );
@@ -922,7 +964,7 @@ pub fn arrangement(
                     ui.id().with("add_track_below"),
                     Sense::click(),
                 )
-                .on_hover_text("Add a new audio track");
+                .on_hover_text(tr(ui, "Add a new audio track"));
             let hover_amount = animate(
                 ui.ctx(),
                 ui.id().with("add_track_hover"),
@@ -940,7 +982,7 @@ pub fn arrangement(
             painter.text(
                 pos2(plus_rect.left() + 10.0, plus_rect.center().y),
                 Align2::LEFT_CENTER,
-                "+ Add track",
+                tr(ui, "+ Add track"),
                 FontId::proportional(12.0),
                 palette.text,
             );
@@ -954,6 +996,21 @@ pub fn arrangement(
                     && let Some((row, _)) = studio.clip_location(drag.anchor)
                 {
                     studio.pick_clips(row, Some(drag.anchor), false);
+                }
+                if let Some((row, _)) = studio.clip_location(drag.anchor)
+                    && !expanded.contains(&studio.session.tracks[row].id)
+                    && let Some(source) = studio.clip(drag.anchor)
+                {
+                    let source_name = source.display_name();
+                    let children: Vec<_> = track_rows.children(row)
+                        .map(|child| &studio.session.tracks[child])
+                        .filter(|child| child.stem_source == Some(source.id)
+                            || (child.stem_source.is_none()
+                                && child.name.starts_with(&format!("{source_name} · "))
+                                && child.clips.first().is_some_and(|clip| clip.start == source.start)))
+                        .flat_map(|child| child.clips.iter().map(|clip| clip.id))
+                        .collect();
+                    studio.group.extend(children);
                 }
                 studio.range = None;
                 studio.drag_free = alt;
@@ -988,6 +1045,11 @@ pub fn arrangement(
                         && (studio.preferences.snap_to_beat
                             || studio.preferences.snap_to_clip_edges))
                     .then_some(((8.0 / axis.scale) as usize).max(1));
+                    let collapsed_group = track_rows.counts.contains_key(&anchor_row)
+                        && !expanded.contains(&studio.session.tracks[anchor_row].id);
+                    if collapsed_group {
+                        return Some((drag.anchor, studio.plan_clip_move(drag.anchor, 0, frames, magnet, free)));
+                    }
                     if new_track_area.contains(p) {
                         Some((
                             drag.anchor,
@@ -997,7 +1059,7 @@ pub fn arrangement(
                         let target = ((p.y - lanes.top()) / ROW) as usize;
                         let movement = studio.plan_clip_move(
                             drag.anchor,
-                            target.min(count.saturating_sub(1)) as isize - anchor_row as isize,
+                            *track_rows.rows.get(target)? as isize - anchor_row as isize,
                             frames,
                             magnet,
                             free,
@@ -1038,7 +1100,9 @@ pub fn arrangement(
                         let row = if movement.new_track {
                             count
                         } else {
-                            (old_row as isize + movement.rows) as usize
+                            let target = (old_row as isize + movement.rows) as usize;
+                            let Some(position) = track_rows.position(target) else { continue };
+                            position
                         };
                         let top = rows_top + row as f32 * ROW;
                         let left = x_for_frame(start);
@@ -1150,11 +1214,11 @@ pub fn arrangement(
                         import_target = Some(ImportTarget::NewTracks { frame });
                         Some(new_track_lane)
                     } else {
-                        let row = ((position.y - rows_top) / ROW) as usize;
-                        if row < count {
+                        let index = ((position.y - rows_top) / ROW) as usize;
+                        if let Some(&row) = track_rows.rows.get(index) {
                             import_target = Some(ImportTarget::Track { row, frame });
                             Some(Rect::from_min_size(
-                                pos2(x, rows_top + row as f32 * ROW),
+                                pos2(x, rows_top + index as f32 * ROW),
                                 vec2(timeline_width, ROW),
                             ))
                         } else {
@@ -1193,7 +1257,7 @@ pub fn arrangement(
                             ],
                             Stroke::new(2.0_f32, accent),
                         );
-                        let label = format!("Insert at {}", time(frame));
+                        let label = format!("{} {}", tr(ui, "Insert at"), time(frame));
                         let pill = Rect::from_min_size(
                             position + vec2(12.0, -24.0),
                             vec2(label.len() as f32 * 7.2 + 14.0, 18.0),
@@ -1225,7 +1289,7 @@ pub fn arrangement(
                 let right = x_for_frame(to);
                 let shade = palette.accent.gamma_multiply(0.20 + 0.10 * selecting);
                 let top = rows_top
-                    + range_row.unwrap_or_else(|| studio.active_track_index()) as f32 * ROW;
+                    + track_rows.position_or_parent(range_row.unwrap_or_else(|| studio.active_track_index())).unwrap_or(0) as f32 * ROW;
                 let bracket = Rect::from_min_max(
                     pos2(left, ruler.top() + 2.0),
                     pos2(right, ruler.top() + 14.0),
@@ -1297,12 +1361,11 @@ pub fn arrangement(
                             palette.accent,
                         );
                         if released || !primary_down {
-                            let to = if insertion > from {
-                                insertion.saturating_sub(1)
-                            } else {
-                                insertion
-                            };
-                            if to != from && to < count {
+                            let boundary = track_rows.rows.get(insertion).copied()
+                                .map(|row| track_rows.parent(row).unwrap_or(row))
+                                .unwrap_or(studio.session.tracks.len());
+                            let to = boundary.saturating_sub(usize::from(boundary > from));
+                            if to != from {
                                 studio.reorder_track(from, to);
                             }
                             studio.track_drag = None;
@@ -1338,13 +1401,15 @@ pub fn arrangement(
             }
 
             if let Some((row, track_edit, gesture)) = edit {
-                studio.edit_track(row, track_edit, gesture);
+                studio.edit_track(row, track_edit, gesture, track_rows.children(row));
             }
             if let Some(row) = remove_track {
                 studio.remove_track_at(row);
             }
             let _ = drag_range_lane;
         });
+
+    ui.data_mut(|data| data.insert_temp(expanded_key, expanded));
 
     if let Some((row, clip, at)) = selected {
         if clip.is_none() && at.is_none() {
@@ -1397,7 +1462,7 @@ pub fn arrangement(
         root_painter.text(
             overlay.center(),
             Align2::CENTER_CENTER,
-            "Release to cancel import",
+            tr(ui, "Release to cancel import"),
             FontId::proportional(11.5),
             palette.text,
         );
@@ -1653,6 +1718,26 @@ mod tests {
         );
         assert_eq!(studio.session.tracks[0].clips[0].fade_in, 60_000);
         assert_eq!(studio.session.tracks[0].clips[0].start, 0);
+    }
+
+    #[test]
+    fn dragging_a_collapsed_song_keeps_stems_aligned() {
+        let ctx = Context::default();
+        let (mut studio, ids) = setup_clip_studio(&[(0, 96_000)]);
+        studio.preferences.snap = false;
+        studio.preferences.single_track_stems = true;
+        let source = studio.clip(ids[0]).unwrap().clone();
+        let child = studio.session.add_track("Bass stem".into());
+        studio.session.track_mut(child).unwrap().stem_source = Some(source.id);
+        let stem = studio
+            .session
+            .insert_clip(child, Clip::new(source.path, 0, 0, 96_000))
+            .unwrap();
+
+        let start = pos2(HEADER + 50.0, ROW0_Y);
+        drag(&ctx, &mut studio, start, start + vec2(96.0, 0.0));
+        assert_eq!(studio.clip(ids[0]).unwrap().start, 48_000);
+        assert_eq!(studio.clip(stem).unwrap().start, 48_000);
     }
 
     #[test]

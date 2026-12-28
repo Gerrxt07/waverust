@@ -6,6 +6,22 @@ WaveRust is a native Rust editor for arranging songs and audio files. It support
 
 The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
+## WaveRust 0.4.4
+
+- **Settings → General → Single-track stems** collapses a song’s stem tracks under
+  its source track. Click the stem count to expand the children. Collapse changes
+  only the visible rows. Drag a collapsed song horizontally to move its stems
+  with it. Group gain and pan adjust children relative to their own
+  values. Group mute and solo apply to the child tracks. The original 0.4.3 stem
+  layout is recognized if the four tracks still have their original names and ranges.
+- Open **Tools → Sample Builder**. Choose your own kick or other one-shot, set
+  steps, and preview the pattern in the song. Choose the project grid or set a
+  tempo for the song at the selected start. Timing offset adjusts placement in
+  milliseconds. **Insert editable clips** adds one track per active sample, with
+  editable clips for every step and one undo for the insertion.
+- The interface language also applies to the editor menus, transport, timeline,
+  effects, the sample builder and file dialogs.
+
 ## WaveRust 0.4.3
 
 - Open track and clip effects from the **FX** button on any track. Adjust EQ and dynamics in a window that stays open during editing.

@@ -1,3 +1,4 @@
+use crate::locale::text as tr;
 use crate::timeline::grid::time;
 use eframe::egui::{self, Color32, Context, TextureHandle};
 use std::sync::Arc;
@@ -45,47 +46,51 @@ impl SpectrogramView {
             return;
         };
         let mut open = true;
-        egui::Window::new("Source spectrogram")
-            .fade_in(animations)
-            .fade_out(animations)
-            .open(&mut open)
-            .default_width(680.0)
-            .show(ctx, |ui| {
-                ui.label(&data.name);
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label("24 kHz");
-                        ui.add_space(246.0);
-                        ui.label("0 Hz");
-                    });
-                    let size = egui::vec2(ui.available_width().max(160.0), 280.0);
-                    let response =
-                        ui.add(egui::Image::new((texture.id(), size)).sense(egui::Sense::hover()));
-                    if let Some(pointer) = response.hover_pos() {
-                        let x = ((pointer.x - response.rect.left()) / response.rect.width())
-                            .clamp(0.0, 1.0);
-                        let y = ((response.rect.bottom() - pointer.y) / response.rect.height())
-                            .clamp(0.0, 1.0);
-                        let column =
-                            ((x * data.columns.len() as f32) as usize).min(data.columns.len() - 1);
-                        let bin = (y * (BINS - 1) as f32).round() as usize;
-                        let frame = data.timeline_start + (x * data.frames as f32) as usize;
-                        let hz = bin * SAMPLE_RATE as usize / SPECTRAL_WINDOW;
-                        response.on_hover_text(format!(
-                            "{} · {hz} Hz · {:.1} dBFS",
-                            time(frame),
-                            data.columns[column][bin]
-                        ));
-                    }
+        egui::Window::new(crate::locale::translate(
+            crate::locale::language(ctx),
+            "Source spectrogram",
+        ))
+        .id(egui::Id::new("spectrogram_window"))
+        .fade_in(animations)
+        .fade_out(animations)
+        .open(&mut open)
+        .default_width(680.0)
+        .show(ctx, |ui| {
+            ui.label(&data.name);
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label("24 kHz");
+                    ui.add_space(246.0);
+                    ui.label("0 Hz");
                 });
-                ui.horizontal(|ui| {
-                    ui.label(time(data.timeline_start));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(time(data.timeline_start + data.frames));
-                    });
-                });
-                ui.label("−90 to 0 dBFS · source audio");
+                let size = egui::vec2(ui.available_width().max(160.0), 280.0);
+                let response =
+                    ui.add(egui::Image::new((texture.id(), size)).sense(egui::Sense::hover()));
+                if let Some(pointer) = response.hover_pos() {
+                    let x = ((pointer.x - response.rect.left()) / response.rect.width())
+                        .clamp(0.0, 1.0);
+                    let y = ((response.rect.bottom() - pointer.y) / response.rect.height())
+                        .clamp(0.0, 1.0);
+                    let column =
+                        ((x * data.columns.len() as f32) as usize).min(data.columns.len() - 1);
+                    let bin = (y * (BINS - 1) as f32).round() as usize;
+                    let frame = data.timeline_start + (x * data.frames as f32) as usize;
+                    let hz = bin * SAMPLE_RATE as usize / SPECTRAL_WINDOW;
+                    response.on_hover_text(format!(
+                        "{} · {hz} Hz · {:.1} dBFS",
+                        time(frame),
+                        data.columns[column][bin]
+                    ));
+                }
             });
+            ui.horizontal(|ui| {
+                ui.label(time(data.timeline_start));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(time(data.timeline_start + data.frames));
+                });
+            });
+            ui.label(tr(ui, "−90 to 0 dBFS · source audio"));
+        });
         if !open {
             *source = None;
             self.texture = None;

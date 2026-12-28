@@ -400,6 +400,10 @@ pub struct Track {
     pub solo: bool,
     #[serde(default)]
     pub effects: TrackEffects,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stem_source: Option<ClipId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub one_shots: bool,
     pub clips: Vec<Clip>,
 }
 
@@ -416,7 +420,7 @@ impl Track {
         };
         let mut fade_in = clip.fade_in.min(clip.length);
         let mut fade_out = clip.fade_out.min(clip.length);
-        if auto_crossfade {
+        if auto_crossfade && !self.one_shots {
             for (other_index, other) in self.clips.iter().enumerate() {
                 if other_index == index {
                     continue;
@@ -449,6 +453,8 @@ impl Track {
             mute: false,
             solo: false,
             effects: TrackEffects::default(),
+            stem_source: None,
+            one_shots: false,
             clips: Vec::new(),
         }
     }

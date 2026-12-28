@@ -168,6 +168,7 @@ impl Studio {
             self.insert_clip_at_row(clip, last_row, original.start);
             let track = &mut self.session.tracks[last_row];
             track.name = name;
+            track.stem_source = Some(original.id);
             track.gain = gain;
             track.pan = pan;
             track.mute = mute;

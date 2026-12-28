@@ -1,3 +1,4 @@
+use crate::locale::text as tr;
 use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
@@ -27,11 +28,7 @@ fn menu_choice(
         .get(&action)
         .map(|binding| binding.key().to_string())
         .unwrap_or_default();
-    let label = if action == Action::SeparateStems {
-        crate::settings::action_label(action, studio.preferences.language)
-    } else {
-        action.label()
-    };
+    let label = crate::settings::action_label(action, studio.preferences.language);
     let text = if shortcut.is_empty() {
         label.to_owned()
     } else {
@@ -54,21 +51,24 @@ fn menu_choice(
 
 fn download_menu(ui: &mut Ui, studio: &mut Studio) {
     ui.add_enabled_ui(studio.pending.is_none(), |ui| {
-        ui.menu_button("Direct Download…", |ui| {
+        ui.menu_button(tr(ui, "Direct Download…"), |ui| {
             let id = ui.id().with("download_link");
             let mut url = ui.data_mut(|data| data.remove_temp::<String>(id).unwrap_or_default());
-            ui.label("Link to an audio file or media page");
+            ui.label(tr(ui, "Link to an audio file or media page"));
             let input = ui.add(egui::TextEdit::singleline(&mut url).hint_text("https://…"));
             if url.is_empty() && !input.has_focus() {
                 input.request_focus();
             }
-            ui.label("Only download audio you have permission to download.");
+            ui.label(tr(
+                ui,
+                "Only download audio you have permission to download.",
+            ));
             let enter =
                 input.lost_focus() && ui.input(|events| events.key_pressed(egui::Key::Enter));
             let clicked = ui
                 .add_enabled(
                     !url.trim().is_empty(),
-                    egui::Button::new("Download to new track"),
+                    egui::Button::new(tr(ui, "Download to new track")),
                 )
                 .clicked();
             if clicked || (enter && !url.trim().is_empty()) {
@@ -158,6 +158,7 @@ pub fn command_bars(
                     (
                         "Tools",
                         &[
+                            Action::SampleBuilder,
                             Action::RangeTool,
                             Action::Split,
                             Action::TrimStart,
@@ -179,7 +180,7 @@ pub fn command_bars(
                     ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::NONE;
                     for &(label, actions) in menus {
                         let menu = ui.menu_button(
-                            RichText::new(label).size(12.0).color(palette.text),
+                            RichText::new(tr(ui, label)).size(12.0).color(palette.text),
                             |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 for &action in actions {
@@ -230,12 +231,12 @@ pub fn command_bars(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if studio.dirty {
                         ui.label(RichText::new("●").size(9.0).color(accent))
-                            .on_hover_text("Unsaved changes");
+                            .on_hover_text(tr(ui, "Unsaved changes"));
                     }
                     let title = studio
                         .path
                         .as_deref()
-                        .map_or_else(|| "Untitled project".into(), display_name);
+                        .map_or_else(|| tr(ui, "Untitled project").into(), display_name);
                     ui.add(
                         egui::Label::new(RichText::new(&title).size(12.0).color(palette.muted))
                             .truncate(),
@@ -261,7 +262,7 @@ pub fn command_bars(
                     palette,
                     TransportIcon::Stop,
                     false,
-                    "Stop / Return to start",
+                    tr(ui, "Stop / Return to start"),
                 )
                 .clicked()
                 {
@@ -279,14 +280,22 @@ pub fn command_bars(
                     palette,
                     play_tool,
                     running,
-                    if running { "Pause" } else { "Play" },
+                    tr(ui, if running { "Pause" } else { "Play" }),
                 )
                 .clicked()
                 {
                     *command = Some(Action::Play);
                 }
                 ui.add_space(12.0);
-                if segmented_pair(ui, palette, "Move", "Select", studio.range_tool).is_some() {
+                if segmented_pair(
+                    ui,
+                    palette,
+                    tr(ui, "Move"),
+                    tr(ui, "Select"),
+                    studio.range_tool,
+                )
+                .is_some()
+                {
                     *command = Some(Action::RangeTool);
                 }
                 ui.add_space(12.0);
@@ -303,7 +312,7 @@ pub fn command_bars(
                     ticks.rem_euclid(240)
                 );
                 readout(ui, palette, &position, 128.0, palette.text)
-                    .on_hover_text("Bar, beat, sixteenth and tick");
+                    .on_hover_text(tr(ui, "Bar, beat, sixteenth and tick"));
                 readout(ui, palette, &time(studio.cursor), 92.0, palette.muted);
 
                 ui.add_space(16.0);
@@ -318,7 +327,7 @@ pub fn command_bars(
                                 .fixed_decimals(2)
                                 .suffix(" BPM"),
                         )
-                        .on_hover_text("Project tempo · click to enter an exact BPM");
+                        .on_hover_text(tr(ui, "Project tempo · click to enter an exact BPM"));
                     control_feedback(ui, &response, palette.accent);
                     if response.changed() {
                         studio.store_grouped_undo(
@@ -424,7 +433,7 @@ fn playback_meter(ui: &mut Ui, studio: &Studio, palette: &Palette) {
 
 fn track_options(ui: &mut Ui, studio: &mut Studio) {
     if ui
-        .checkbox(&mut studio.preferences.snap, "Enable snapping")
+        .checkbox(&mut studio.preferences.snap, tr(ui, "Enable snapping"))
         .changed()
     {
         studio.persist_preferences();
@@ -440,31 +449,38 @@ fn track_options(ui: &mut Ui, studio: &mut Studio) {
     } else {
         "Beats"
     };
-    ui.menu_button(format!("Snap to grid · {grid_label}"), |ui| {
-        for (label, enabled, bars_only) in [
-            ("Off", false, false),
-            ("Beats", true, false),
-            ("Bars", true, true),
-        ] {
-            if ui.selectable_label(label == grid_label, label).clicked() {
-                studio.preferences.snap_to_beat = enabled;
-                studio.preferences.snap_to_bar = bars_only;
-                studio.preferences.snap |= enabled;
-                studio.persist_preferences();
-                ui.close();
+    ui.menu_button(
+        format!("{} · {}", tr(ui, "Snap to grid"), tr(ui, grid_label)),
+        |ui| {
+            for (label, enabled, bars_only) in [
+                ("Off", false, false),
+                ("Beats", true, false),
+                ("Bars", true, true),
+            ] {
+                if ui
+                    .selectable_label(label == grid_label, tr(ui, label))
+                    .clicked()
+                {
+                    studio.preferences.snap_to_beat = enabled;
+                    studio.preferences.snap_to_bar = bars_only;
+                    studio.preferences.snap |= enabled;
+                    studio.persist_preferences();
+                    ui.close();
+                }
             }
-        }
-    });
+        },
+    );
     let enabled = studio.preferences.snap_to_clip_edges;
     ui.menu_button(
         format!(
-            "Snap to clip edges · {}",
-            if enabled { "On" } else { "Off" }
+            "{} · {}",
+            tr(ui, "Snap to clip edges"),
+            tr(ui, if enabled { "On" } else { "Off" })
         ),
         |ui| {
             for value in [false, true] {
                 if ui
-                    .selectable_label(value == enabled, if value { "On" } else { "Off" })
+                    .selectable_label(value == enabled, tr(ui, if value { "On" } else { "Off" }))
                     .clicked()
                 {
                     studio.preferences.snap_to_clip_edges = value;
@@ -476,7 +492,7 @@ fn track_options(ui: &mut Ui, studio: &mut Studio) {
         },
     );
     ui.add_enabled_ui(studio.pending.is_none(), |ui| {
-        ui.menu_button("Master dynamics", |ui| master_dynamics(ui, studio));
+        ui.menu_button(tr(ui, "Master dynamics"), |ui| master_dynamics(ui, studio));
     });
 }
 
@@ -506,7 +522,7 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                             .animate(studio.preferences.animations)
                             .show_percentage(),
                     );
-                    let cancel = ui.small_button("Cancel");
+                    let cancel = ui.small_button(tr(ui, "Cancel"));
                     control_feedback(ui, &cancel, palette.accent);
                     if cancel.clicked() {
                         progress.cancel();
@@ -517,7 +533,8 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                 if let Some((from, to)) = studio.range {
                     ui.label(
                         RichText::new(format!(
-                            "Selection  {} – {}  ·  {}",
+                            "{}  {} – {}  ·  {}",
+                            tr(ui, "Selection"),
                             time(from),
                             time(to),
                             time(to - from)
@@ -530,9 +547,13 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                 }
                 if studio.group.len() > 1 {
                     ui.label(
-                        RichText::new(format!("{} clips selected", studio.group.len()))
-                            .size(11.5)
-                            .color(palette.text),
+                        RichText::new(format!(
+                            "{} {}",
+                            studio.group.len(),
+                            tr(ui, "clips selected")
+                        ))
+                        .size(11.5)
+                        .color(palette.text),
                     );
                     capsule_divider(ui, palette);
                 }
@@ -541,7 +562,7 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                     && let Some(clip) = studio.clip(id)
                 {
                     ui.label(
-                        RichText::new(format!("Clip start  {}", time(clip.start)))
+                        RichText::new(format!("{}  {}", tr(ui, "Clip start"), time(clip.start)))
                             .monospace()
                             .size(11.5)
                             .color(palette.text),
@@ -557,7 +578,7 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                     );
                     capsule_divider(ui, palette);
                     ui.label(
-                        RichText::new(format!("Cursor  {}", time(studio.cursor)))
+                        RichText::new(format!("{}  {}", tr(ui, "Cursor"), time(studio.cursor)))
                             .monospace()
                             .size(11.5)
                             .color(palette.muted),
@@ -567,13 +588,19 @@ pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {
                             status_emphasis(ui, &studio.status, studio.preferences.animations);
                         ui.add(
                             egui::Label::new(
-                                RichText::new(&studio.status)
-                                    .size(11.5)
-                                    .color(palette.muted.lerp_to_gamma(palette.text, emphasis)),
+                                RichText::new(crate::locale::status(
+                                    studio.preferences.language,
+                                    &studio.status,
+                                ))
+                                .size(11.5)
+                                .color(palette.muted.lerp_to_gamma(palette.text, emphasis)),
                             )
                             .truncate(),
                         )
-                        .on_hover_text(&studio.status);
+                        .on_hover_text(crate::locale::status(
+                            studio.preferences.language,
+                            &studio.status,
+                        ));
                     });
                 });
             });

@@ -347,6 +347,7 @@ impl Studio {
                     self.separate_stems(id);
                 }
             }
+            Action::SampleBuilder => {}
             Action::RangeTool => {
                 if self.drag.is_none() && self.range_start.is_none() && self.fade_drag.is_none() {
                     self.range_tool = !self.range_tool;

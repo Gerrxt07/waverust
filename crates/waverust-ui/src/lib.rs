@@ -2,6 +2,8 @@ mod clip_name;
 pub mod dialogs;
 mod effects;
 pub mod file_drop;
+mod locale;
+mod sample_builder;
 pub mod settings;
 pub mod shortcuts;
 mod spectrogram;
@@ -35,6 +37,7 @@ pub struct WaveRustApp {
     editor_opened_at: Option<Instant>,
     dialogs: RfdDialogs,
     spectrogram: spectrogram::SpectrogramView,
+    sample_builder: sample_builder::SampleBuilder,
 }
 
 impl WaveRustApp {
@@ -59,8 +62,9 @@ impl WaveRustApp {
             logo,
             splash_until: Some(Instant::now() + SPLASH_DURATION),
             editor_opened_at: None,
-            dialogs: RfdDialogs,
+            dialogs: RfdDialogs::default(),
             spectrogram: Default::default(),
+            sample_builder: Default::default(),
         }
     }
 
@@ -125,6 +129,8 @@ impl WaveRustApp {
 
 impl eframe::App for WaveRustApp {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        locale::set(ctx, self.studio.preferences.language);
+        self.dialogs.0 = self.studio.preferences.language;
         self.studio.poll();
         self.studio.autosave();
 
@@ -190,22 +196,31 @@ impl eframe::App for WaveRustApp {
         if let Some(export) = &self.studio.export_warning {
             let peak = 20.0 * export.peak().log10();
             let mut decision = None;
-            egui::Window::new("Export clipping")
-                .fade_in(motion)
-                .fade_out(motion)
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(format!("Peak {peak:+.1} dBFS. Audio clips above 0 dBFS."));
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            decision = Some(false);
-                        }
-                        if ui.button("Export anyway").clicked() {
-                            decision = Some(true);
-                        }
-                    });
+            egui::Window::new(locale::translate(
+                self.studio.preferences.language,
+                "Export clipping",
+            ))
+            .id(egui::Id::new("export_clipping"))
+            .fade_in(motion)
+            .fade_out(motion)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(match self.studio.preferences.language {
+                    waverust_core::Language::German => format!(
+                        "Spitzenpegel {peak:+.1} dBFS. Audio über 0 dBFS wird abgeschnitten."
+                    ),
+                    _ => format!("Peak {peak:+.1} dBFS. Audio clips above 0 dBFS."),
                 });
+                ui.horizontal(|ui| {
+                    if ui.button(locale::text(ui, "Cancel")).clicked() {
+                        decision = Some(false);
+                    }
+                    if ui.button(locale::text(ui, "Export anyway")).clicked() {
+                        decision = Some(true);
+                    }
+                });
+            });
             if let Some(confirm) = decision {
                 self.studio.finish_export(confirm);
             }
@@ -227,6 +242,8 @@ impl eframe::App for WaveRustApp {
             });
 
         effects::show(ctx, &mut self.studio);
+        self.sample_builder
+            .show(ctx, &mut self.studio, &self.dialogs);
         self.spectrogram
             .show(ctx, &mut self.studio.spectrogram, motion);
         if self.studio.settings {
@@ -240,7 +257,22 @@ impl eframe::App for WaveRustApp {
             ) {
                 effects::close(ctx);
             }
-            self.studio.run(action, &self.dialogs);
+            if action == Action::SampleBuilder {
+                self.sample_builder.toggle(&mut self.studio);
+            } else {
+                if matches!(
+                    action,
+                    Action::New | Action::Open | Action::OpenRelink | Action::Recover
+                ) {
+                    self.sample_builder.close(&mut self.studio);
+                    ctx.data_mut(|data| {
+                        data.remove::<std::collections::BTreeSet<waverust_core::TrackId>>(
+                            egui::Id::new("expanded_stem_tracks"),
+                        )
+                    });
+                }
+                self.studio.run(action, &self.dialogs);
+            }
         }
         if ctx.input(|input| !input.pointer.primary_down() || input.pointer.any_released()) {
             self.studio.end_undo_gesture();

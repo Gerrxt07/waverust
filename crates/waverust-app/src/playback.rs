@@ -15,6 +15,7 @@ impl Studio {
     }
 
     pub fn refresh_playing_mix(&mut self) {
+        self.stop_sample_preview();
         if self.playing
             && let Some(output) = self.output.as_deref()
         {
@@ -63,16 +64,22 @@ impl Studio {
             self.set_status(error);
         }
         if self.playing {
-            let end = self.session.end();
+            let end = self
+                .sample_preview_end
+                .unwrap_or_else(|| self.session.end());
             if let Some(position) = self.output.as_deref().and_then(AudioEngine::position) {
                 let frame = self.playback_start.saturating_add(position);
-                self.cursor = if self.preferences.loop_playback && end > 0 {
+                self.cursor = if self.sample_preview_end.is_none()
+                    && self.preferences.loop_playback
+                    && end > 0
+                {
                     frame % end
                 } else {
                     frame.min(end)
                 };
             } else {
                 self.playing = false;
+                self.sample_preview_end = None;
                 self.cursor = end;
                 if let Some(output) = self.output.as_deref_mut() {
                     output.stop();
@@ -145,6 +152,7 @@ impl Studio {
                     self.set_status(errors.join(" · "));
                 }
             }
+            Ok(Job::SampleLoaded(path, audio)) => self.complete_sample_load(path, audio),
             Ok(Job::Opened(path, mut session, audio, changed, master)) => {
                 if path.is_none() {
                     self.preserve_recovery();
@@ -264,6 +272,7 @@ impl Studio {
     }
 
     pub fn start(&mut self) {
+        self.sample_preview_end = None;
         let end = self.session.end();
         if end == 0 {
             self.pause();
@@ -275,9 +284,12 @@ impl Studio {
         let start = self.cursor;
         let mix =
             Mix::new_with_crossfade(&self.session, &self.audio, self.preferences.auto_crossfade);
+        self.play_mix(mix, start, self.preferences.loop_playback);
+    }
+
+    pub(crate) fn play_mix(&mut self, mix: Mix, start: usize, looped: bool) {
         let device = self.preferences.output_device.clone();
         let buffer = self.preferences.audio_buffer_frames;
-        let looped = self.preferences.loop_playback;
         let master_db = self.preferences.master_db;
         if let Some(output) = self.output() {
             output.configure(device.as_deref(), buffer);
@@ -295,6 +307,7 @@ impl Studio {
     }
 
     pub fn pause(&mut self) {
+        self.sample_preview_end = None;
         self.playing = false;
         if let Some(output) = &mut self.output {
             output.stop();

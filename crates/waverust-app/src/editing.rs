@@ -512,14 +512,20 @@ impl Studio {
         }
     }
 
-    pub fn edit_track(&mut self, row: usize, edit: TrackEdit, gesture: Option<Gesture>) {
+    pub fn edit_track(
+        &mut self,
+        row: usize,
+        edit: TrackEdit,
+        gesture: Option<Gesture>,
+        stems: impl Iterator<Item = usize>,
+    ) {
         if row >= self.session.tracks.len() {
             return;
         }
         self.store_grouped_undo(gesture);
         let track = &mut self.session.tracks[row];
-        let audio_changed = (track.gain, track.pan, track.mute, track.solo)
-            != (edit.gain, edit.pan, edit.mute, edit.solo);
+        let old = (track.gain, track.pan, track.mute, track.solo);
+        let audio_changed = old != (edit.gain, edit.pan, edit.mute, edit.solo);
         track.name = edit.name;
         track.gain = edit.gain;
         track.pan = edit.pan;
@@ -527,6 +533,26 @@ impl Studio {
         track.solo = edit.solo;
         track.color = edit.color;
         track.waveform = edit.waveform;
+        for row in stems {
+            if let Some(stem) = self.session.tracks.get_mut(row) {
+                if old.0 != edit.gain {
+                    stem.gain = if old.0 > 0.0 {
+                        (stem.gain * edit.gain / old.0).clamp(0.0, 10.0)
+                    } else {
+                        edit.gain
+                    };
+                }
+                if old.1 != edit.pan {
+                    stem.pan = (stem.pan + edit.pan - old.1).clamp(-1.0, 1.0);
+                }
+                if old.2 != edit.mute {
+                    stem.mute = edit.mute;
+                }
+                if old.3 != edit.solo {
+                    stem.solo = edit.solo;
+                }
+            }
+        }
         if audio_changed {
             self.refresh_playing_mix();
         }

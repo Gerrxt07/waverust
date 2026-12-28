@@ -9,6 +9,7 @@ mod merge;
 pub mod playback;
 pub mod ports;
 mod recovery;
+mod sample_builder;
 pub mod spectrogram;
 pub mod state;
 mod stems;

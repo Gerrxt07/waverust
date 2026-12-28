@@ -24,6 +24,7 @@ pub enum Job {
         ImportTarget,
         Option<tempfile::TempDir>,
     ),
+    SampleLoaded(PathBuf, Arc<Audio>),
     Opened(Option<PathBuf>, Session, Library, bool, Option<f32>),
     Autosaved,
     Detected(Option<Tempo>),

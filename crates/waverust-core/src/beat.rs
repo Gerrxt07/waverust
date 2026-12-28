@@ -9,7 +9,7 @@ pub const STEPS_PER_BAR: usize = 16;
 pub const MAX_BARS: usize = 4;
 pub const MAX_LANES: usize = 12;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Lane {
     pub sample: PathBuf,
     pub gain: f32,
@@ -17,7 +17,7 @@ pub struct Lane {
     pub steps: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pattern {
     pub bars: usize,
     pub lanes: Vec<Lane>,
