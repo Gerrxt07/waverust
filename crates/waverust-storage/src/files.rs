@@ -15,6 +15,26 @@ pub fn preferences_path() -> Option<PathBuf> {
     Some(path?.join("WaveRust/preferences.json"))
 }
 
+/// Find an installed tool without searching the app's working directory.
+pub fn find_executable(name: &str) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_owned()
+    };
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let defaults = if cfg!(target_os = "macos") {
+        &["/opt/homebrew/bin", "/usr/local/bin"][..]
+    } else {
+        &[]
+    };
+    std::env::split_paths(&path)
+        .chain(defaults.iter().map(PathBuf::from))
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(&name))
+        .find(|path| path.is_file())
+}
+
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     let mut bytes = Vec::new();
     File::open(path)?

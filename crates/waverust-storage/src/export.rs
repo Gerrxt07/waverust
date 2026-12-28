@@ -113,22 +113,7 @@ impl ExportEncoder {
 }
 
 fn find_ffmpeg() -> Result<PathBuf> {
-    let name = if cfg!(windows) {
-        "ffmpeg.exe"
-    } else {
-        "ffmpeg"
-    };
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let defaults = if cfg!(target_os = "macos") {
-        &["/opt/homebrew/bin", "/usr/local/bin"][..]
-    } else {
-        &[]
-    };
-    std::env::split_paths(&path)
-        .chain(defaults.iter().map(PathBuf::from))
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
+    crate::files::find_executable("ffmpeg")
         .ok_or_else(|| "MP3 export needs FFmpeg with libmp3lame on PATH".into())
 }
 

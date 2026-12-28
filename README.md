@@ -6,6 +6,12 @@ WaveRust is a native Rust editor for arranging songs and audio files. It support
 
 The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
+## WaveRust 0.4.2
+
+- Choose **File → Direct Download…**, paste a link, then click **Download to new track**. WaveRust adds the audio at the start of a new track and keeps the file for reopening the project.
+- Install a current [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on PATH and restart WaveRust. YouTube also needs a [supported JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS), such as Deno or Node.js.
+- Use individual YouTube or SoundCloud links, or direct links to supported audio files. Only download audio you have permission to download. Each import is limited to one compatible item, two hours and 512 MiB.
+
 ## WaveRust 0.4.1
 
 - Settings are grouped into General, Audio, Export, Appearance and Shortcuts.

@@ -1,4 +1,5 @@
 pub mod commands;
+mod download;
 pub mod editing;
 pub mod effects;
 pub mod events;

@@ -61,7 +61,7 @@ impl Studio {
                 None
             };
             progress.check()?;
-            Ok(Job::Imported(imported, errors, guess, target))
+            Ok(Job::Imported(imported, errors, guess, target, None))
         });
     }
 
@@ -419,7 +419,7 @@ impl Studio {
     }
 }
 
-fn detect_tempo(
+pub(crate) fn detect_tempo(
     audio: &waverust_core::Audio,
     start: usize,
     end: usize,

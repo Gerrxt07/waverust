@@ -46,6 +46,35 @@ fn menu_choice(
     }
 }
 
+fn download_menu(ui: &mut Ui, studio: &mut Studio) {
+    ui.add_enabled_ui(studio.pending.is_none(), |ui| {
+        ui.menu_button("Direct Download…", |ui| {
+            let id = ui.id().with("download_link");
+            let mut url = ui.data_mut(|data| data.remove_temp::<String>(id).unwrap_or_default());
+            ui.label("Link to an audio file or media page");
+            let input = ui.add(egui::TextEdit::singleline(&mut url).hint_text("https://…"));
+            if url.is_empty() && !input.has_focus() {
+                input.request_focus();
+            }
+            ui.label("Only download audio you have permission to download.");
+            let enter =
+                input.lost_focus() && ui.input(|events| events.key_pressed(egui::Key::Enter));
+            let clicked = ui
+                .add_enabled(
+                    !url.trim().is_empty(),
+                    egui::Button::new("Download to new track"),
+                )
+                .clicked();
+            if clicked || (enter && !url.trim().is_empty()) {
+                studio.download_audio(&url);
+                ui.close();
+            } else {
+                ui.data_mut(|data| data.insert_temp(id, url));
+            }
+        });
+    });
+}
+
 pub fn command_bars(
     studio: &mut Studio,
     logo: Option<&egui::TextureHandle>,
@@ -148,6 +177,9 @@ pub fn command_bars(
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 for &action in actions {
                                     menu_choice(ui, studio, palette, action, command);
+                                    if action == Action::Import {
+                                        download_menu(ui, studio);
+                                    }
                                 }
                                 if label == "Tracks" {
                                     ui.separator();

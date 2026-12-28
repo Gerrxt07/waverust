@@ -22,6 +22,7 @@ pub enum Job {
         Vec<String>,
         Option<Tempo>,
         ImportTarget,
+        Option<tempfile::TempDir>,
     ),
     Opened(Option<PathBuf>, Session, Library, bool, Option<f32>),
     Autosaved,

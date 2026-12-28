@@ -98,7 +98,7 @@ impl Studio {
         }
         match result {
             Err(error) => self.set_status(error.to_string()),
-            Ok(Job::Imported(files, errors, guess, target)) => {
+            Ok(Job::Imported(files, errors, guess, target, mut media)) => {
                 let mut errors = errors;
                 let mut frame = match target {
                     ImportTarget::NewTracks { frame } | ImportTarget::Track { frame, .. } => frame,
@@ -116,6 +116,9 @@ impl Studio {
                         continue;
                     }
                     if imported == 0 {
+                        if let Some(directory) = media.take() {
+                            let _ = directory.keep();
+                        }
                         self.store_undo();
                         self.set_status("Audio imported");
                     }
