@@ -1,0 +1,39 @@
+# WaveRust 0.4.5 – TODOs
+
+## 1. Stretch & Pitch live am Clip
+
+- [ ] Länge und Tonhöhe direkt am Clip in der Timeline ändern und das Ergebnis beim Abspielen im Projekt hören.
+- [ ] Änderungen als Clip-Einstellungen im Projekt speichern. Sie sollen sich später weiter ändern und rückgängig machen lassen. Fürs Vorhören soll kein WAV-Export nötig sein.
+
+## 2. Beat-Erkennung vorsichtig verfeinern
+
+- [ ] Den gemeldeten Fall nachstellen. WaveRust erkannte **80,00 BPM**. Anhand der Wellenform schien das Raster bei etwa **80,16–80,42 BPM** besser zu passen. Das ist eine visuelle Schätzung.
+- [ ] Prüfen, ob eine feinere Schätzung den Versatz zwischen Raster und Transienten über längere Passagen verringert. Den Testfall und bisher gut erkannte Stücke vergleichen. Die Änderung nur übernehmen, wenn die Erkennung dabei stabil bleibt.
+
+## 3. Metronom für die Wiedergabe
+
+- [ ] Ein Metronom anbieten, das beim Abspielen dem BPM und der Taktposition des Projekts folgt.
+- [ ] Einen Ein-/Ausschalter in den Einstellungen und einen schnellen Zugriff per Transport-Button oder Tastenkürzel vorsehen.
+- [ ] Die Lautstärke des Metronoms separat einstellen können. Der Klick dient zum Abhören und bleibt aus dem Export.
+
+## 4. Live-Ausgangslautstärke neben der Stereo-Pegelanzeige
+
+- [ ] Oben im Transportbereich direkt neben dem **Stereo Playback Meter** einen Regler für die Abhörlautstärke anbieten. Änderungen sollen während der Wiedergabe sofort hörbar sein.
+- [ ] Den Regler mit der vorhandenen Abhörlautstärke in den Einstellungen synchron halten. Spurpegel und Exportlautstärke bleiben davon unabhängig.
+
+## 5. WaveRust im Windows-Lautstärkemixer
+
+- [ ] Prüfen und sicherstellen, dass WaveRust bei laufender Wiedergabe als eigene App im Windows-Lautstärkemixer erscheint.
+- [ ] Unter Windows testen, dass sich WaveRust dort separat leiser stellen und stummschalten lässt, ohne andere Apps oder den Exportpegel zu beeinflussen.
+
+## 6. Installation, Updates und kleinere Downloads
+
+- [ ] Windows-Einstellungen dauerhaft unter `%APPDATA%` speichern. Portable Nutzung soll ihre Einstellungen weiter neben der App behalten.
+- [ ] Für Releases neben der aktuellen portablen Version eine feste Installation anbieten.
+- [ ] Einen Update-Checker einbauen, der neue WaveRust-Versionen anzeigen kann.
+- [ ] Für fest installierte Versionen einen Update-Ablauf anbieten. Vorhandene Projekte und Einstellungen dabei erhalten.
+- [ ] Prüfen, ob ein eigener WaveRust-Installer sinnvoll und wartbar ist. Falls ja, einen passenden Installer bauen.
+- [ ] Release-Größe von EXE und Downloads untersuchen und messbar verkleinern. Die genannten 80 MB und 17 MB sind Beispiele, keine festen Ziele.
+- [ ] Prüfen, welche Laufzeit- und Feature-Werkzeuge (Deno, yt-dlp, Demucs und weitere) in der Release-Datei liegen müssen. Wo es zur Installation und Nutzerentscheidung passt, optionale Werkzeuge erst bei aktivierter Funktion laden und verwalten.
+- [ ] Verfügbarkeit, Download-Größe, Installationsort, Versionierung, Fehlerbehandlung und Offline-Nutzung optionaler Werkzeuge festlegen. Installierte Nutzung muss ohne erneutes Laden funktionieren.
+- [ ] Portable und installierte Nutzung sowie Update, Abbruch, fehlende Internetverbindung und bestehende Nutzerdaten in passenden Plattformtests prüfen.
