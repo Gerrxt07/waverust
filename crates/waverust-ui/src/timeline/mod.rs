@@ -763,7 +763,14 @@ pub fn arrangement(
                     } else {
                         "Drag to move · Drag a fade handle to adjust · Shift-click to group · Alt-drag for free placement"
                     });
-                    response.context_menu(|ui| crate::clip_name::menu(ui, studio, clip.id));
+                    response.context_menu(|ui| {
+                        crate::clip_name::menu(ui, studio, clip.id);
+                        let label = crate::settings::action_label(Action::SeparateStems, studio.preferences.language);
+                        if ui.add_enabled(studio.can_separate_stems(clip.id), egui::Button::new(label)).clicked() {
+                            studio.separate_stems(clip.id);
+                            ui.close();
+                        }
+                    });
                     control_feedback(ui, &response, palette.accent);
                     let hover_handle = (!studio.range_tool).then(|| response.hover_pos()).flatten().and_then(|hover| fade_zone(shown, handles, hover));
                     for (handle, side) in handles.into_iter().zip([FadeSide::In, FadeSide::Out]) {

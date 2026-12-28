@@ -27,12 +27,18 @@ fn menu_choice(
         .get(&action)
         .map(|binding| binding.key().to_string())
         .unwrap_or_default();
-    let text = if shortcut.is_empty() {
-        action.label().to_string()
+    let label = if action == Action::SeparateStems {
+        crate::settings::action_label(action, studio.preferences.language)
     } else {
-        format!("{}    {shortcut}", action.label())
+        action.label()
     };
-    let response = ui.add(
+    let text = if shortcut.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label}    {shortcut}")
+    };
+    let response = ui.add_enabled(
+        action != Action::SeparateStems || studio.can_edit(action),
         egui::Button::new(RichText::new(text).size(12.0).color(palette.text))
             .fill(Color32::TRANSPARENT)
             .stroke(Stroke::NONE)
@@ -131,6 +137,7 @@ pub fn command_bars(
                             Action::Paste,
                             Action::Duplicate,
                             Action::MergeClips,
+                            Action::SeparateStems,
                             Action::Delete,
                         ],
                     ),

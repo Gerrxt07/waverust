@@ -192,6 +192,13 @@ impl Studio {
             }) => {
                 self.complete_merge(track, clips, source, audio);
             }
+            Ok(Job::StemsSeparated {
+                original,
+                directory,
+                stems,
+            }) => {
+                self.complete_stem_separation(original, directory, stems);
+            }
             Ok(Job::ClipRendered {
                 original,
                 path,

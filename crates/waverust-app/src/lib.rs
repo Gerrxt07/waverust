@@ -11,6 +11,7 @@ pub mod ports;
 mod recovery;
 pub mod spectrogram;
 pub mod state;
+mod stems;
 
 pub use events::AppEvent;
 pub use export::ExportScope;

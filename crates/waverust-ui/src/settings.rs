@@ -818,9 +818,9 @@ impl Category {
             Play | Stop => Self::Playback,
             AddTrack | RemoveTrack => Self::Tracks,
             Analyze | Spectrogram | Settings | ZoomIn | ZoomOut | ZoomFit => Self::View,
-            Split | MergeClips | TrimStart | TrimEnd | Delete | Copy | Paste | Duplicate | Undo
-            | Redo | SetBeat | Snap | Cut | Crop | RippleDelete | ClearRange | RangeTool
-            | NudgeLeft | NudgeRight | NudgeBack | NudgeForward => Self::Editing,
+            Split | MergeClips | SeparateStems | TrimStart | TrimEnd | Delete | Copy | Paste
+            | Duplicate | Undo | Redo | SetBeat | Snap | Cut | Crop | RippleDelete | ClearRange
+            | RangeTool | NudgeLeft | NudgeRight | NudgeBack | NudgeForward => Self::Editing,
         }
     }
 }
@@ -846,6 +846,7 @@ pub(crate) fn action_label(action: Action, lang: Language) -> &'static str {
         RemoveTrack => "Spur entfernen",
         Split => "Am Abspielkopf teilen",
         MergeClips => "Clips verbinden",
+        SeparateStems => "In Stems aufteilen",
         TrimStart => "Anfang bis zum Abspielkopf kürzen",
         TrimEnd => "Ende bis zum Abspielkopf kürzen",
         Delete => "Clip löschen",

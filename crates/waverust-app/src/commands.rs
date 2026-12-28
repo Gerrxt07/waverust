@@ -89,6 +89,7 @@ impl Studio {
             Action::Paste => !self.clipboard.is_empty(),
             Action::Split => self.clip_to_split().is_some(),
             Action::MergeClips => self.merge_candidates().is_some(),
+            Action::SeparateStems => self.selected.is_some_and(|id| self.can_separate_stems(id)),
             Action::Crop => self.range.is_some() && has_audio,
             Action::RippleDelete => self.range.is_some(),
             _ => true,
@@ -341,6 +342,11 @@ impl Studio {
                 }
             }
             Action::MergeClips => self.merge_clips(),
+            Action::SeparateStems => {
+                if let Some(id) = self.selected {
+                    self.separate_stems(id);
+                }
+            }
             Action::RangeTool => {
                 if self.drag.is_none() && self.range_start.is_none() && self.fade_drag.is_none() {
                     self.range_tool = !self.range_tool;

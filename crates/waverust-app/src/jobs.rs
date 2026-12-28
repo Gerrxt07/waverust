@@ -36,6 +36,11 @@ pub enum Job {
         source: waverust_storage::codec::ManagedSource,
         audio: Arc<Audio>,
     },
+    StemsSeparated {
+        original: Clip,
+        directory: tempfile::TempDir,
+        stems: [(PathBuf, Arc<Audio>); 4],
+    },
     ClipRendered {
         original: Clip,
         path: PathBuf,

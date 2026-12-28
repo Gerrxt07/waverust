@@ -18,6 +18,7 @@ pub enum Action {
     RemoveTrack,
     Split,
     MergeClips,
+    SeparateStems,
     TrimStart,
     TrimEnd,
     Delete,
@@ -46,7 +47,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::Import,
         Self::Open,
         Self::OpenRelink,
@@ -62,6 +63,7 @@ impl Action {
         Self::RemoveTrack,
         Self::Split,
         Self::MergeClips,
+        Self::SeparateStems,
         Self::TrimStart,
         Self::TrimEnd,
         Self::Delete,
@@ -106,6 +108,7 @@ impl Action {
             Self::RemoveTrack => "Remove track",
             Self::Split => "Split at playhead",
             Self::MergeClips => "Merge clips",
+            Self::SeparateStems => "Separate into stems",
             Self::TrimStart => "Trim start to playhead",
             Self::TrimEnd => "Trim end to playhead",
             Self::Delete => "Delete clip",

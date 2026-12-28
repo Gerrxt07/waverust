@@ -131,6 +131,42 @@ with added tonal noise is not a substitute for listening to your own material.
 cargo bench -p waverust-dsp --bench tempo --locked
 ```
 
+## Stem separation
+
+Right-click an audio clip or select it and choose **Edit → Separate into stems**.
+WaveRust uses Demucs HTDemucs locally to create **Vocals**, **Drums**, **Bass**
+and **Other** tracks below the source track, aligned to the selected clip. It processes the trimmed
+clip with its clip effects, then mutes the original clip. Undo removes the four
+tracks and restores the original. Use **Cancel** while processing. Clips up to
+20 minutes are supported.
+
+The first run downloads the model from the Demucs model host. Processing uses
+local audio and uses one pass per clip. On Apple Silicon, the managed runtime
+uses the GPU for clips of 45 seconds or longer when it is available. If GPU
+processing fails because of the device, WaveRust retries on the CPU. Separation
+time and quality depend on the computer and the audio.
+
+Install the runtime once with Python 3.12:
+
+**macOS**
+
+```sh
+runtime="$HOME/Library/Application Support/WaveRust/Stem Separation"
+python3.12 -m venv "$runtime"
+"$runtime/bin/python" -m pip install demucs==4.0.1 torch==2.8.0 torchaudio==2.8.0 soundfile
+```
+
+**Windows PowerShell**
+
+```powershell
+$runtime = Join-Path $env:APPDATA 'WaveRust\Stem Separation'
+py -3.12 -m venv $runtime
+& "$runtime\Scripts\python.exe" -m pip install demucs==4.0.1 torch==2.8.0 torchaudio==2.8.0 soundfile
+```
+
+WaveRust also recognizes an installed `demucs` executable on PATH.
+See the [Demucs project](https://github.com/adefossez/demucs) for model details.
+
 ## Stretch, pitch and crossfade
 
 Open the track’s **FX → Clip** tab, choose a clip and expand **Stretch and pitch**. Set length as a
