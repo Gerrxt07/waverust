@@ -12,5 +12,5 @@ pub use id::{ClipId, TrackId};
 pub use model::{
     Audio, COLORS, Clip, ClipEffects, Library, MAX_FRAMES, PEAK_BLOCK, Session, Track,
 };
-pub use preferences::{Action, Appearance, Binding, Preferences, Theme, ZoomAnchor};
+pub use preferences::{Action, Appearance, Binding, Language, Preferences, Theme, ZoomAnchor};
 pub use timing::{Frame, MAX_BPM, MIN_BPM, SAMPLE_RATE, beat_frames, display_name, snap};

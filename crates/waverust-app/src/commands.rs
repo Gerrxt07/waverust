@@ -21,7 +21,9 @@ impl Studio {
         if paths.is_empty() {
             return;
         }
-        let estimate = self.session.end() == 0 && matches!(target, ImportTarget::NewTracks { .. });
+        let estimate = self.preferences.detect_import_tempo
+            && self.session.end() == 0
+            && matches!(target, ImportTarget::NewTracks { .. });
         let mut cache = self.audio.clone();
         self.controlled_job("Reading audio…", move |progress| {
             let mut imported = Vec::new();
@@ -255,7 +257,7 @@ impl Studio {
                 if self.playing {
                     self.pause();
                 } else {
-                    self.follow_playhead = true;
+                    self.follow_playhead = self.preferences.follow_playhead_on_play;
                     self.start();
                 }
             }

@@ -86,18 +86,17 @@ impl WaveRustApp {
         if entrance < 1.0 {
             ctx.request_repaint();
         }
-        let (background, foreground) =
-            if self.studio.preferences.theme == waverust_core::Theme::Dark {
-                (
-                    egui::Color32::from_rgb(27, 26, 25),
-                    egui::Color32::from_rgb(255, 244, 229),
-                )
-            } else {
-                (
-                    egui::Color32::from_rgb(255, 244, 229),
-                    egui::Color32::from_rgb(27, 26, 25),
-                )
-            };
+        let (background, foreground) = if self.studio.preferences.theme.is_dark() {
+            (
+                egui::Color32::from_rgb(27, 26, 25),
+                egui::Color32::from_rgb(255, 244, 229),
+            )
+        } else {
+            (
+                egui::Color32::from_rgb(255, 244, 229),
+                egui::Color32::from_rgb(27, 26, 25),
+            )
+        };
         egui::CentralPanel::default()
             .frame(Frame::new().fill(background).inner_margin(Margin::same(0)))
             .show(ctx, |ui| {
@@ -227,12 +226,20 @@ impl eframe::App for WaveRustApp {
                 timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
             });
 
+        effects::show(ctx, &mut self.studio);
         self.spectrogram
             .show(ctx, &mut self.studio.spectrogram, motion);
         if self.studio.settings {
             settings::settings_panel(&mut self.studio, ctx);
         }
         if let Some(action) = command {
+            use waverust_core::Action;
+            if matches!(
+                action,
+                Action::New | Action::Open | Action::OpenRelink | Action::Recover
+            ) {
+                effects::close(ctx);
+            }
             self.studio.run(action, &self.dialogs);
         }
         if ctx.input(|input| !input.pointer.primary_down() || input.pointer.any_released()) {

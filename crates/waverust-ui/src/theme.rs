@@ -14,7 +14,7 @@ pub const STATUS_H: f32 = 22.0;
 pub const RULER_H: f32 = 34.0;
 pub const CLIP_NAME_H: f32 = 14.0;
 pub const TRACK_HEADER_W: f32 = 236.0;
-pub const TRACK_ROW_H: f32 = 112.0;
+pub const TRACK_ROW_H: f32 = 128.0;
 pub const CONTROL_H: f32 = 26.0;
 pub const NEW_TRACK_H: f32 = 52.0;
 
@@ -62,7 +62,7 @@ pub struct Palette {
 impl Palette {
     pub fn new(preferences: &Preferences) -> Self {
         let colors = preferences.colors();
-        let dark = preferences.theme == Theme::Dark;
+        let dark = preferences.theme.is_dark();
         let (recessed, panel, chrome, elevated, button, border, hairline, text, muted) = if dark {
             (
                 [38, 41, 47],
@@ -88,18 +88,26 @@ impl Palette {
                 [88, 103, 124],
             )
         };
+        let tint = match preferences.theme {
+            Theme::Light | Theme::Dark => None,
+            preset => Some(color(preset.colors().background)),
+        };
+        let surface =
+            |base| tint.map_or_else(|| color(base), |tint| color(base).lerp_to_gamma(tint, 0.62));
+        let ink =
+            |base| tint.map_or_else(|| color(base), |tint| color(base).lerp_to_gamma(tint, 0.12));
         Self {
             dark,
             canvas: color(colors.background),
-            recessed: color(recessed),
-            panel: color(panel),
-            chrome: color(chrome),
-            elevated: color(elevated),
-            button: color(button),
-            border: color(border),
-            hairline: color(hairline),
-            text: color(text),
-            muted: color(muted),
+            recessed: surface(recessed),
+            panel: surface(panel),
+            chrome: surface(chrome),
+            elevated: surface(elevated),
+            button: surface(button),
+            border: surface(border),
+            hairline: surface(hairline),
+            text: ink(text),
+            muted: ink(muted),
             accent: color(colors.accent),
             grid: color(colors.grid),
             playhead: color(colors.playhead),

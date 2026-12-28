@@ -40,7 +40,7 @@ impl Studio {
         let remaining = storage::MAX_PROJECT_AUDIO
             .saturating_sub(self.audio.values().map(|file| file.len()).sum())
             .min(MAX_FRAMES);
-        let estimate = self.session.end() == 0;
+        let estimate = self.preferences.detect_import_tempo && self.session.end() == 0;
         let url = url.to_owned();
         self.controlled_job("Downloading audio…", move |progress| {
             fs::create_dir_all(&media)?;

@@ -224,10 +224,29 @@ pub enum ZoomAnchor {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    English,
+    German,
+}
+
+impl Language {
+    pub fn text<'a>(self, english: &'a str, german: &'a str) -> &'a str {
+        match self {
+            Self::English => english,
+            Self::German => german,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Theme {
     #[default]
     Light,
     Dark,
+    Midnight,
+    Forest,
+    Sand,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -240,6 +259,18 @@ pub struct Appearance {
 }
 
 impl Theme {
+    pub const ALL: [Self; 5] = [
+        Self::Light,
+        Self::Dark,
+        Self::Midnight,
+        Self::Forest,
+        Self::Sand,
+    ];
+
+    pub const fn is_dark(self) -> bool {
+        matches!(self, Self::Dark | Self::Midnight | Self::Forest)
+    }
+
     pub const fn colors(self) -> Appearance {
         match self {
             Self::Light => Appearance {
@@ -253,6 +284,24 @@ impl Theme {
                 background: [48, 51, 58],
                 grid: [92, 100, 113],
                 playhead: [238, 151, 129],
+            },
+            Self::Midnight => Appearance {
+                accent: [133, 162, 255],
+                background: [23, 29, 47],
+                grid: [67, 87, 128],
+                playhead: [255, 180, 122],
+            },
+            Self::Forest => Appearance {
+                accent: [130, 212, 171],
+                background: [27, 40, 35],
+                grid: [73, 104, 88],
+                playhead: [240, 181, 111],
+            },
+            Self::Sand => Appearance {
+                accent: [139, 77, 42],
+                background: [249, 242, 229],
+                grid: [197, 177, 154],
+                playhead: [174, 54, 51],
             },
         }
     }
@@ -286,9 +335,15 @@ pub struct Preferences {
     #[serde(deserialize_with = "deserialize_shortcuts")]
     pub shortcuts: BTreeMap<Action, Binding>,
     pub theme: Theme,
+    pub language: Language,
     #[serde(flatten)]
     pub light_colors: Appearance,
     pub dark_colors: Appearance,
+    pub theme_colors: BTreeMap<Theme, Appearance>,
+    pub show_beat_grid: bool,
+    pub show_playback_meter: bool,
+    pub follow_playhead_on_play: bool,
+    pub detect_import_tempo: bool,
     pub snap: bool,
     pub snap_to_beat: bool,
     pub snap_to_bar: bool,
@@ -322,8 +377,14 @@ impl Default for Preferences {
                 .filter_map(|a| Some((a, a.default_binding()?)))
                 .collect(),
             theme: Theme::Light,
+            language: Language::English,
             light_colors: Theme::Light.colors(),
             dark_colors: Theme::Dark.colors(),
+            theme_colors: BTreeMap::new(),
+            show_beat_grid: true,
+            show_playback_meter: true,
+            follow_playhead_on_play: true,
+            detect_import_tempo: true,
             snap: true,
             snap_to_beat: true,
             snap_to_bar: false,
@@ -354,6 +415,11 @@ impl Preferences {
         match self.theme {
             Theme::Light => self.light_colors,
             Theme::Dark => self.dark_colors,
+            preset => self
+                .theme_colors
+                .get(&preset)
+                .copied()
+                .unwrap_or_else(|| preset.colors()),
         }
     }
 
@@ -361,6 +427,10 @@ impl Preferences {
         match self.theme {
             Theme::Light => &mut self.light_colors,
             Theme::Dark => &mut self.dark_colors,
+            preset => self
+                .theme_colors
+                .entry(preset)
+                .or_insert_with(|| preset.colors()),
         }
     }
 
@@ -414,6 +484,30 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_preferences_keep_legacy_defaults_and_preset_colors_round_trip() {
+        let mut prefs: Preferences = serde_json::from_str(r#"{"theme":"Dark"}"#).unwrap();
+        assert_eq!(prefs.language, Language::English);
+        assert!(prefs.show_beat_grid && prefs.show_playback_meter);
+        assert!(prefs.follow_playhead_on_play && prefs.detect_import_tempo);
+        let dark = prefs.colors().accent;
+
+        prefs.language = Language::German;
+        prefs.theme = Theme::Forest;
+        prefs.colors_mut().accent = [10, 20, 30];
+        prefs.theme = Theme::Sand;
+        prefs.show_beat_grid = false;
+        let stored = serde_json::to_string(&prefs).unwrap();
+        let mut reopened: Preferences = serde_json::from_str(&stored).unwrap();
+        assert_eq!(reopened.language, Language::German);
+        assert!(!reopened.show_beat_grid);
+        assert_eq!(reopened.colors().accent, Theme::Sand.colors().accent);
+        reopened.theme = Theme::Forest;
+        assert_eq!(reopened.colors().accent, [10, 20, 30]);
+        reopened.theme = Theme::Dark;
+        assert_eq!(reopened.colors().accent, dark);
+    }
 
     #[test]
     fn legacy_move_shortcut_migrates_without_overwriting_custom_bindings() {

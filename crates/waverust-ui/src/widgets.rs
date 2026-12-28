@@ -97,11 +97,12 @@ pub fn field<R>(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui) -> R) 
 
 /// Transit-style 14 px checkbox: inset box with a hairline edge off, accent fill on.
 pub fn checkbox(ui: &mut Ui, palette: &Palette, checked: &mut bool, label: &str) -> Response {
+    let animation_id = ui.next_auto_id().with("checked");
     let response = ui
         .scope(|ui| {
             let amount = animate(
                 ui.ctx(),
-                ui.id().with("checked"),
+                animation_id,
                 *checked,
                 ui.style().animation_time > 0.0,
             );

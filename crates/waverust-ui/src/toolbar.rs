@@ -184,8 +184,6 @@ pub fn command_bars(
                                 if label == "Tracks" {
                                     ui.separator();
                                     track_options(ui, studio);
-                                } else if label == "Tools" {
-                                    clip_effects_menu(ui, studio);
                                 } else if label == "Edit"
                                     && let Some(id) = studio.selected
                                 {
@@ -197,13 +195,18 @@ pub fn command_bars(
                     }
                     // Settings sits in the top menu bar beside Tracks, Tools and Analyze.
                     let settings = ui.add(
-                        egui::Button::new(RichText::new("Settings").size(12.0).color(
-                            if studio.settings {
+                        egui::Button::new(
+                            RichText::new(crate::settings::action_label(
+                                Action::Settings,
+                                studio.preferences.language,
+                            ))
+                            .size(12.0)
+                            .color(if studio.settings {
                                 accent
                             } else {
                                 palette.text
-                            },
-                        ))
+                            }),
+                        )
                         .fill(if studio.settings {
                             palette.panel.lerp_to_gamma(accent, 0.20)
                         } else {
@@ -319,8 +322,10 @@ pub fn command_bars(
                     }
                     response.changed()
                 });
-                ui.add_space(16.0);
-                playback_meter(ui, studio, palette);
+                if studio.preferences.show_playback_meter {
+                    ui.add_space(16.0);
+                    playback_meter(ui, studio, palette);
+                }
             });
         });
 }
@@ -472,46 +477,6 @@ fn master_dynamics(ui: &mut Ui, studio: &mut Studio) {
     let mut settings = studio.session.dynamics;
     let drag = crate::effects::dynamics_controls(ui, &mut settings);
     studio.edit_dynamics(settings, drag);
-}
-
-fn clip_effects_menu(ui: &mut Ui, studio: &mut Studio) {
-    let effect_clip = studio.selected.or_else(|| {
-        let (from, to) = studio.range?;
-        let track = studio
-            .session
-            .tracks
-            .iter()
-            .find(|track| Some(track.id) == studio.track)?;
-        track
-            .clips
-            .iter()
-            .find(|clip| clip.start < to && clip.end() > from)
-            .map(|clip| clip.id)
-    });
-    ui.add_enabled_ui(
-        (effect_clip.is_some() || studio.range.is_some()) && studio.pending.is_none(),
-        |ui| {
-            ui.menu_button("Clip effects", |ui| {
-                if studio.range.is_some() {
-                    if ui.button("Fade in selection").clicked() {
-                        studio.fade_selection(waverust_app::FadeSide::In);
-                        ui.close();
-                    }
-                    if ui.button("Fade out selection").clicked() {
-                        studio.fade_selection(waverust_app::FadeSide::Out);
-                        ui.close();
-                    }
-                    ui.separator();
-                }
-                if let Some(id) = effect_clip {
-                    crate::effects::menu(ui, studio, id);
-                }
-                if studio.range.is_some() && ui.button("Insert silent clip").clicked() {
-                    studio.generate_silence();
-                }
-            });
-        },
-    );
 }
 
 pub fn status_bar(studio: &Studio, ctx: &Context, palette: &Palette) {

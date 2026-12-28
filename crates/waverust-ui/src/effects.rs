@@ -1,11 +1,140 @@
 use crate::widgets::fader;
 use eframe::egui;
-use waverust_app::{Studio, effects::EffectEdit};
+use waverust_app::{FadeSide, Studio, effects::EffectEdit};
 use waverust_core::history::Gesture;
 use waverust_core::{
-    ClipId,
+    ClipId, TrackId,
     model::{Dynamics, TrackEffects},
 };
+
+const PANEL_ID: &str = "track_effects_panel";
+
+#[derive(Clone, Copy)]
+struct Panel {
+    track: TrackId,
+    clip_tab: bool,
+    clip: Option<ClipId>,
+}
+
+pub fn active_track(ctx: &egui::Context) -> Option<TrackId> {
+    ctx.data(|data| data.get_temp::<Panel>(egui::Id::new(PANEL_ID)))
+        .map(|panel| panel.track)
+}
+
+pub fn toggle(ctx: &egui::Context, track: TrackId) {
+    ctx.data_mut(|data| {
+        let id = egui::Id::new(PANEL_ID);
+        let previous = data.get_temp::<Panel>(id);
+        if previous.is_none_or(|panel| panel.track != track) {
+            data.insert_temp(
+                id,
+                Panel {
+                    track,
+                    clip_tab: false,
+                    clip: None,
+                },
+            );
+        } else {
+            data.remove::<Panel>(id);
+        }
+    });
+}
+
+pub fn close(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.remove::<Panel>(egui::Id::new(PANEL_ID)));
+}
+
+pub fn show(ctx: &egui::Context, studio: &mut Studio) {
+    let id = egui::Id::new(PANEL_ID);
+    let Some(mut panel) = ctx.data(|data| data.get_temp::<Panel>(id)) else {
+        return;
+    };
+    let Some(track) = studio.session.track(panel.track) else {
+        close(ctx);
+        return;
+    };
+    let mut effects = track.effects;
+    let mut open = true;
+    egui::Window::new(format!("Effects · {}", track.name))
+        .id(id)
+        .open(&mut open)
+        .collapsible(false)
+        .default_pos(egui::pos2(crate::theme::TRACK_HEADER_W + 8.0, 120.0))
+        .default_width(345.0)
+        .default_height(345.0)
+        .vscroll(true)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut panel.clip_tab, false, "Track");
+                ui.selectable_value(&mut panel.clip_tab, true, "Clip");
+            });
+            ui.separator();
+            ui.add_enabled_ui(studio.pending.is_none(), |ui| {
+                if panel.clip_tab {
+                    clip_panel(ui, studio, &mut panel);
+                } else {
+                    let drag = track_controls(ui, &mut effects);
+                    studio.edit_track_effects(panel.track, effects, drag);
+                }
+            });
+        });
+    if open {
+        ctx.data_mut(|data| data.insert_temp(id, panel));
+    } else {
+        close(ctx);
+    }
+}
+
+fn clip_panel(ui: &mut egui::Ui, studio: &mut Studio, panel: &mut Panel) {
+    let range = (studio.track == Some(panel.track))
+        .then_some(studio.range)
+        .flatten();
+    let Some(track) = studio.session.track(panel.track) else {
+        return;
+    };
+    let clips = &track.clips;
+    let selected = panel.clip.or(studio.selected);
+    let selected = selected
+        .and_then(|id| clips.iter().find(|clip| clip.id == id))
+        .or_else(|| {
+            let (from, to) = range?;
+            clips
+                .iter()
+                .find(|clip| clip.start < to && clip.end() > from)
+        })
+        .or_else(|| clips.first());
+    if let Some(selected) = selected {
+        let mut clip_id = selected.id;
+        egui::ComboBox::from_id_salt(("effects_clip", panel.track))
+            .selected_text(selected.display_name())
+            .show_ui(ui, |ui| {
+                for clip in clips {
+                    ui.selectable_value(&mut clip_id, clip.id, clip.display_name());
+                }
+            });
+        if clip_id != selected.id {
+            panel.clip = Some(clip_id);
+        }
+        ui.push_id(clip_id, |ui| clip_controls(ui, studio, clip_id, range));
+    } else {
+        ui.label("This track has no clips.");
+    }
+    if range.is_some() {
+        ui.separator();
+        ui.heading("Timeline selection");
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Fade in").clicked() {
+                studio.fade_selection(FadeSide::In);
+            }
+            if ui.button("Fade out").clicked() {
+                studio.fade_selection(FadeSide::Out);
+            }
+            if ui.button("Insert silent clip").clicked() {
+                studio.generate_silence();
+            }
+        });
+    }
+}
 
 #[derive(Clone)]
 struct Editor {
@@ -28,7 +157,12 @@ impl Default for Editor {
     }
 }
 
-pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
+fn clip_controls(
+    ui: &mut egui::Ui,
+    studio: &mut Studio,
+    id: ClipId,
+    range: Option<(usize, usize)>,
+) {
     let Some(clip) = studio.clip(id) else { return };
     if clip.path == std::path::Path::new(waverust_core::model::GENERATED_SILENCE) {
         ui.label("Generated silence");
@@ -41,7 +175,6 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         .data_mut(|data| data.remove_temp::<Editor>(editor_id))
         .unwrap_or_default();
     {
-        ui.label("Changes are audible during playback");
         let gain = fader(
             ui,
             true,
@@ -51,63 +184,13 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         );
         let mut changed = gain.changed();
         let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
-        changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
-        changed |= ui.checkbox(&mut effects.silent, "Silence").changed();
-        changed |= ui
-            .checkbox(&mut effects.logarithmic_fades, "Logarithmic fades")
-            .changed();
-        if ui
-            .add_enabled(
-                studio.range.is_some(),
-                egui::Button::new("Capture noise from selection"),
-            )
-            .clicked()
-        {
-            if let Some(profile) = studio.capture_noise_profile(id) {
-                editor.profile = profile;
-            } else {
-                studio.set_status("Select at least 22 ms of noise within the source clip.");
-            }
-        }
-        if !editor.profile.is_empty() && ui.button("Use captured noise profile").clicked() {
-            effects.noise_profile.clone_from(&editor.profile);
-            effects.noise_strength = 0.5;
-            changed = true;
-        }
-        if !effects.noise_profile.is_empty() {
-            let noise = fader(
-                ui,
-                true,
-                egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0).text("Noise reduction"),
-            );
-            if noise.changed() {
-                changed = true;
-                gesture =
-                    (noise.dragged() || noise.drag_stopped()).then_some(Gesture::ClipNoise(id));
-            }
-            ui.collapsing("Noise spectrum", |ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(180.0, 56.0), egui::Sense::hover());
-                let peak = effects
-                    .noise_profile
-                    .iter()
-                    .copied()
-                    .fold(0.0, f32::max)
-                    .max(f32::MIN_POSITIVE);
-                let width = rect.width() / effects.noise_profile.len() as f32;
-                for (i, power) in effects.noise_profile.iter().enumerate() {
-                    let x = rect.left() + width * i as f32;
-                    let level = ((power / peak).log10() / 6.0 + 1.0).clamp(0.0, 1.0);
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(x, rect.bottom()),
-                            egui::pos2(x, rect.bottom() - level * rect.height()),
-                        ],
-                        egui::Stroke::new(1.0_f32, ui.visuals().selection.stroke.color),
-                    );
-                }
-            });
-        }
+        ui.horizontal_wrapped(|ui| {
+            changed |= ui.checkbox(&mut effects.reversed, "Reverse").changed();
+            changed |= ui.checkbox(&mut effects.silent, "Silence").changed();
+            changed |= ui
+                .checkbox(&mut effects.logarithmic_fades, "Logarithmic fades")
+                .changed();
+        });
         ui.collapsing("3-band EQ", |ui| {
             for (index, (db, label)) in effects
                 .eq_db
@@ -121,6 +204,61 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                     gesture = (band.dragged() || band.drag_stopped())
                         .then_some(Gesture::ClipEq(id, index));
                 }
+            }
+        });
+        ui.collapsing("Noise reduction", |ui| {
+            if ui
+                .add_enabled(
+                    range.is_some(),
+                    egui::Button::new("Capture noise from selection"),
+                )
+                .clicked()
+            {
+                if let Some(profile) = studio.capture_noise_profile(id) {
+                    editor.profile = profile;
+                } else {
+                    studio.set_status("Select at least 22 ms of noise within the source clip.");
+                }
+            }
+            if !editor.profile.is_empty() && ui.button("Use captured noise profile").clicked() {
+                effects.noise_profile.clone_from(&editor.profile);
+                effects.noise_strength = 0.5;
+                changed = true;
+            }
+            if !effects.noise_profile.is_empty() {
+                let noise = fader(
+                    ui,
+                    true,
+                    egui::Slider::new(&mut effects.noise_strength, 0.0..=1.0)
+                        .text("Noise reduction"),
+                );
+                if noise.changed() {
+                    changed = true;
+                    gesture =
+                        (noise.dragged() || noise.drag_stopped()).then_some(Gesture::ClipNoise(id));
+                }
+                ui.collapsing("Noise spectrum", |ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(180.0, 56.0), egui::Sense::hover());
+                    let peak = effects
+                        .noise_profile
+                        .iter()
+                        .copied()
+                        .fold(0.0, f32::max)
+                        .max(f32::MIN_POSITIVE);
+                    let width = rect.width() / effects.noise_profile.len() as f32;
+                    for (i, power) in effects.noise_profile.iter().enumerate() {
+                        let x = rect.left() + width * i as f32;
+                        let level = ((power / peak).log10() / 6.0 + 1.0).clamp(0.0, 1.0);
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(x, rect.bottom()),
+                                egui::pos2(x, rect.bottom() - level * rect.height()),
+                            ],
+                            egui::Stroke::new(1.0_f32, ui.visuals().selection.stroke.color),
+                        );
+                    }
+                });
             }
         });
         if changed {
@@ -173,13 +311,11 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
                 studio.render_clip(id, length, editor.semitones, path);
                 editor.stretch_percent = 100.0;
                 editor.semitones = 0.0;
-                ui.close();
             }
         });
         ui.separator();
-        let range = studio.range;
         ui.label(if range.is_some() {
-            "Selected range"
+            "Selected range on this track"
         } else {
             "Entire clip"
         });
@@ -199,7 +335,14 @@ pub fn menu(ui: &mut egui::Ui, studio: &mut Studio, id: ClipId) {
         if ui.button("Apply gain change").clicked() {
             studio.edit_clip_effects(id, EffectEdit::Amplify(editor.delta_db), range);
         }
-        if ui.button("Silence range").clicked() {
+        if ui
+            .button(if range.is_some() {
+                "Silence range"
+            } else {
+                "Silence clip"
+            })
+            .clicked()
+        {
             studio.edit_clip_effects(id, EffectEdit::Silence, range);
         }
     }
@@ -242,17 +385,22 @@ pub fn dynamics_controls(ui: &mut egui::Ui, settings: &mut Dynamics) -> bool {
     drag
 }
 
-pub fn track_menu(ui: &mut egui::Ui, effects: &mut TrackEffects) -> bool {
+fn track_controls(ui: &mut egui::Ui, effects: &mut TrackEffects) -> bool {
     let mut drag = false;
-    ui.menu_button("3-band EQ", |ui| {
-        for (db, label) in effects.eq_db.iter_mut().zip(["Low", "Mid", "High"]) {
-            let band = eq_fader(ui, db, label);
-            drag |= band.dragged() || band.drag_stopped();
-        }
-    });
-    ui.menu_button("Dynamics", |ui| {
-        drag |= dynamics_controls(ui, &mut effects.dynamics);
-    });
+    egui::CollapsingHeader::new("3-band EQ")
+        .default_open(true)
+        .show(ui, |ui| {
+            for (db, label) in effects.eq_db.iter_mut().zip(["Low", "Mid", "High"]) {
+                let band = eq_fader(ui, db, label);
+                drag |= band.dragged() || band.drag_stopped();
+            }
+        });
+    ui.separator();
+    egui::CollapsingHeader::new("Dynamics")
+        .default_open(true)
+        .show(ui, |ui| {
+            drag |= dynamics_controls(ui, &mut effects.dynamics);
+        });
     drag
 }
 

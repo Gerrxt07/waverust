@@ -48,6 +48,7 @@ pub fn arrangement(
     file_drop: Option<FileDrop>,
 ) {
     let palette = Palette::new(&studio.preferences);
+    let fx_track = crate::effects::active_track(ui.ctx());
     let prefs_anim = studio.preferences.animations;
     let prefs_reorder = studio.preferences.track_reorder;
     let prefs_drag_drop = studio.preferences.drag_drop;
@@ -78,7 +79,11 @@ pub fn arrangement(
     let visible = (timeline_width / scale) as usize;
     let was_visible =
         studio.cursor >= studio.view_start && studio.cursor <= studio.view_start + visible;
-    if studio.playing && studio.follow_playhead && !was_visible {
+    if studio.playing
+        && studio.preferences.follow_playhead_on_play
+        && studio.follow_playhead
+        && !was_visible
+    {
         studio.view_start = studio.cursor.saturating_sub(visible / 10);
     }
     let max_start = studio
@@ -297,7 +302,7 @@ pub fn arrangement(
                     Stroke::new(1.0_f32, palette.hairline),
                 );
             }
-            if rows_bottom > rows_top {
+            if studio.preferences.show_beat_grid && rows_bottom > rows_top {
                 let grid_clip = Rect::from_min_max(pos2(x, rows_top), pos2(full.right(), rows_bottom))
                     .intersect(ui.clip_rect());
                 paint_lane_grid(
@@ -435,7 +440,7 @@ pub fn arrangement(
                 // Track name field.
                 let name_rect = Rect::from_min_max(
                     pos2(header.left() + 40.0, header.top() + 4.0),
-                    pos2(header.right() - 72.0, header.top() + 22.0),
+                    pos2(header.right() - 28.0, header.top() + 24.0),
                 );
                 let mut name_ui = ui.new_child(
                     UiBuilder::new()
@@ -468,11 +473,11 @@ pub fn arrangement(
 
                 // M / S toggles and remove button.
                 let mute_rect = Rect::from_min_size(
-                    pos2(header.right() - 69.0, header.top() + 5.0),
+                    pos2(header.left() + 12.0, header.top() + 29.0),
                     vec2(19.0, 16.0),
                 );
                 let solo_rect = Rect::from_min_size(
-                    pos2(header.right() - 47.0, header.top() + 5.0),
+                    pos2(header.left() + 36.0, header.top() + 29.0),
                     vec2(19.0, 16.0),
                 );
                 let remove_rect = Rect::from_min_size(
@@ -536,23 +541,23 @@ pub fn arrangement(
                 let tag = if mute {
                     "Muted".to_string()
                 } else if !audible {
-                    "Excluded by solo".to_string()
+                    "Solo excluded".to_string()
                 } else if clip_count == 1 {
                     "1 clip".to_string()
                 } else {
                     format!("{clip_count} clips")
                 };
                 painter.text(
-                    pos2(header.left() + 12.0, header.top() + 30.0),
+                    pos2(header.left() + 62.0, header.top() + 37.0),
                     Align2::LEFT_CENTER,
-                    format!("Audio · {tag}"),
+                    tag,
                     FontId::proportional(10.5),
                     palette.muted,
                 );
                 let color_row_height = 18.0;
-                let color_row_top = header.top() + 44.0;
+                let color_row_top = header.top() + 102.0;
                 let gain_rect = Rect::from_min_size(
-                    pos2(header.left() + 12.0, color_row_top + color_row_height + 3.0),
+                    pos2(header.left() + 12.0, header.top() + 52.0),
                     vec2(HEADER - 24.0, 20.0),
                 );
                 let mut gain_ui = ui.new_child(
@@ -616,29 +621,26 @@ pub fn arrangement(
                     })
                     .inner;
                 let effects_rect = Rect::from_min_size(
-                    pos2(header.right() - 55.0, color_row_top), vec2(43.0, color_row_height),
+                    pos2(header.right() - 87.0, header.top() + 27.0), vec2(75.0, 20.0),
                 );
                 let mut effects_ui = ui.new_child(
                     UiBuilder::new().id_salt(("track_effects", track_id))
-                        .max_rect(effects_rect).layout(Layout::right_to_left(Align::Center)),
+                        .max_rect(effects_rect).layout(Layout::left_to_right(Align::Center)),
                 );
-                effects_ui.spacing_mut().interact_size.y = color_row_height;
-                effects_ui.spacing_mut().button_padding = vec2(8.0, 1.0);
-                let mut effects = track.effects;
-                effects_ui.add_enabled_ui(!pending, |ui| {
-                    let fx_color = if effects.active() { palette.accent } else { palette.text };
-                    let menu = ui.menu_button(RichText::new("FX").strong().color(fx_color), |ui| {
-                        crate::effects::track_menu(ui, &mut effects)
-                    });
-                    control_feedback(ui, &menu.response, palette.accent);
-                    menu.response.on_hover_text("Effects for this track");
-                    if effects != track.effects {
-                        studio.edit_track_effects(track_id, effects, menu.inner.unwrap_or(false));
-                    }
-                });
+                let fx_color = if track.effects.active() { palette.accent } else { palette.text };
+                let fx_label = if track.effects.active() { "FX • On" } else { "FX" };
+                let fx_button = egui::Button::new(RichText::new(fx_label).strong().color(fx_color))
+                    .min_size(effects_rect.size())
+                    .selected(fx_track == Some(track_id));
+                let fx = effects_ui.add_enabled(!pending, fx_button)
+                    .on_hover_text("Open track and clip effects");
+                control_feedback(&effects_ui, &fx, palette.accent);
+                if fx.clicked() {
+                    crate::effects::toggle(ui.ctx(), track_id);
+                }
                 let mut pan_ui = ui.new_child(
                     UiBuilder::new().id_salt(("pan", track_id))
-                        .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 88.0), vec2(HEADER - 24.0, 20.0)))
+                        .max_rect(Rect::from_min_size(pos2(header.left() + 12.0, header.top() + 76.0), vec2(HEADER - 24.0, 20.0)))
                         .layout(Layout::left_to_right(Align::Center)),
                 );
                 pan_ui.add_sized(vec2(32.0, 20.0), egui::Label::new(RichText::new("Pan").size(10.5).color(palette.muted)));
@@ -1647,6 +1649,26 @@ mod tests {
     }
 
     #[test]
+    fn track_effects_button_targets_its_own_track_without_reselecting() {
+        let ctx = Context::default();
+        let mut studio = Studio::with_preferences(Preferences::default());
+        let first = studio.session.add_track("One".into());
+        let second = studio.session.add_track("Two".into());
+        studio.track = Some(first);
+
+        let fx = pos2(HEADER - 50.0, RULER + ROW + 37.0);
+        drag(&ctx, &mut studio, fx, fx);
+        assert_eq!(crate::effects::active_track(&ctx), Some(second));
+        assert_eq!(studio.track, Some(first));
+
+        let fx = pos2(HEADER - 50.0, RULER + 37.0);
+        drag(&ctx, &mut studio, fx, fx);
+        assert_eq!(crate::effects::active_track(&ctx), Some(first));
+        drag(&ctx, &mut studio, fx, fx);
+        assert_eq!(crate::effects::active_track(&ctx), None);
+    }
+
+    #[test]
     fn dragging_track_headers_reorders_and_renumbers_tracks() {
         let ctx = Context::default();
         let mut studio = Studio::with_preferences(Preferences::default());
@@ -1654,7 +1676,7 @@ mod tests {
         let t1 = studio.session.add_track("Two".into());
         let t2 = studio.session.add_track("Three".into());
         let start = pos2(100.0, RULER + 30.0);
-        let end = pos2(100.0, RULER + 2.0 * ROW + 60.0);
+        let end = pos2(100.0, RULER + 2.75 * ROW);
         drag(&ctx, &mut studio, start, end);
         assert_eq!(studio.session.tracks.len(), 3);
         assert_eq!(studio.session.tracks[0].id, t1);

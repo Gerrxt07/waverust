@@ -6,6 +6,13 @@ WaveRust is a native Rust editor for arranging songs and audio files. It support
 
 The top menu organizes project, editing, transport, track and analysis commands. The arrangement timeline is the editing workspace, with Settings in the top menu bar.
 
+## WaveRust 0.4.3
+
+- Open track and clip effects from the **FX** button on any track. Adjust EQ and dynamics in a window that stays open during editing.
+- Settings now have a sidebar, descriptions for General options, English and German text, and shortcuts grouped by task.
+- Choose Light, Dark, Midnight, Forest or Sand. Each theme keeps its own timeline colors.
+- Configure playhead following, automatic tempo detection on import, the stereo meter and the beat grid behind clips.
+
 ## WaveRust 0.4.2
 
 - Choose **File → Direct Download…**, paste a link, then click **Download to new track**. WaveRust adds the audio at the start of a new track and keeps the file for reopening the project.
@@ -99,15 +106,16 @@ and the limiter to cap peaks on the combined mix. Adjust the compressor threshol
 and ratio and the limiter ceiling. Both apply in playback and audio export and are
 saved with the project. The limiter controls sample peaks.
 
-Each track header has an **FX** menu with a three-band EQ, compressor and limiter.
-They process the clips on that track together, after clip effects, gain and pan
+Click **FX** on a track header to open its effects window. The **Track** tab has
+a three-band EQ, compressor and limiter. The window stays open as you adjust
+effects. Track effects process the clips together, after clip effects, gain and pan
 and before the master stage. Track effects are saved in the project and apply in
-preview and audio export. The clip and master controls remain available.
+preview and audio export.
 
 In **Move** mode, drag a top corner to create a clip fade. Grab the square at
 the top of the fade line to change its length later.
 
-Select a clip and open **Tools → Clip effects** for gain, reverse, silence, fade curve,
+Open the track’s **FX → Clip** tab and choose a clip for gain, reverse, silence, fade curve,
 spectral noise reduction, and a three-band EQ. The EQ controls low, mid and high
 bands with transitions near 250 Hz and 2.5 kHz. Clips keep their original audio. Undo restores
 the previous project settings. With a time range selected, peak normalization,
@@ -125,7 +133,7 @@ cargo bench -p waverust-dsp --bench tempo --locked
 
 ## Stretch, pitch and crossfade
 
-Select a clip and open **Tools → Clip effects → Stretch and pitch**. Set length as a
+Open the track’s **FX → Clip** tab, choose a clip and expand **Stretch and pitch**. Set length as a
 percentage of the current clip and pitch in semitones. For example, to fit
 138 BPM into a 142 BPM grid, set length to approximately 97.18% and pitch to 0.
 Choose **Render to new WAV…** and save to a new filename. WaveRust replaces the
@@ -134,12 +142,12 @@ Undo restores the original clip. The project references the rendered WAV when
 saved, so keep that file with your other sources.
 
 To fade a time selection, use **Select** to mark audio on a track. Then choose
-**Tools → Clip effects → Fade in selection** or **Fade out selection**. A single
+**FX → Clip → Timeline selection** and click **Fade in** or **Fade out**. A single
 linear fade spans the whole selection, even across clips or gaps. Undo
 restores the previous mix.
 
 To crossfade across tracks, overlap the outgoing clip's end with the incoming
-clip's start. Shift-select both and use **Tools → Clip effects → Crossfade**.
+clip's start. Shift-select both and use **FX → Clip → Crossfade**.
 WaveRust sets both fade handles to the overlap length. Adjust the handles to
 fine-tune the transition.
 
