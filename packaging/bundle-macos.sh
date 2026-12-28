@@ -17,4 +17,5 @@ done
 iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/WaveRust.icns"
 cp packaging/Info.plist "$bundle/Contents/Info.plist"
 cp target/release/waverust "$bundle/Contents/MacOS/waverust"
+sh packaging/bundle-download-tools.sh macos-arm64 "$bundle/Contents/Helpers" "$bundle/Contents/Resources"
 codesign --force --sign - "$bundle"

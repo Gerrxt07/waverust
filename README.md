@@ -9,7 +9,7 @@ The top menu organizes project, editing, transport, track and analysis commands.
 ## WaveRust 0.4.2
 
 - Choose **File → Direct Download…**, paste a link, then click **Download to new track**. WaveRust adds the audio at the start of a new track and keeps the file for reopening the project.
-- Install a current [yt-dlp](https://github.com/yt-dlp/yt-dlp#installation) on PATH and restart WaveRust. YouTube also needs a [supported JavaScript runtime](https://github.com/yt-dlp/yt-dlp/wiki/EJS), such as Deno or Node.js.
+- The macOS app and Windows ZIP bundle yt-dlp and Deno. On Windows, extract the full ZIP and keep the `tools` folder next to `WaveRust.exe`.
 - Use individual YouTube or SoundCloud links, or direct links to supported audio files. Only download audio you have permission to download. Each import is limited to one compatible item, two hours and 512 MiB.
 
 ## WaveRust 0.4.1
@@ -219,7 +219,7 @@ Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install t
 cargo run --locked --release
 ```
 
-On Apple Silicon, run `sh packaging/bundle-macos.sh` to create `target/dist/WaveRust.app`. On Windows, run `cargo build --locked --release` for `target/release/waverust.exe`.
+On Apple Silicon, run `sh packaging/bundle-macos.sh` to create `target/dist/WaveRust.app`. For Windows, build the release EXE and pass it to `sh packaging/bundle-windows.sh path/to/waverust.exe` to make the ZIP. Both packaging scripts fetch pinned copies of the download tools and verify their checksums.
 
 ```sh
 cargo fmt --check

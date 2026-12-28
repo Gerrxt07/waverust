@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -90,11 +91,29 @@ fn is_web_link(url: &str) -> bool {
 fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) -> Result<PathBuf> {
     let max_duration = frames / SAMPLE_RATE as usize;
     let filter = format!("!is_live & duration <=? {max_duration}");
-    let mut command = Command::new(if cfg!(windows) {
+    let tools = download_tools_directory()?;
+    let executable = tools.join(if cfg!(windows) {
         "yt-dlp.exe"
     } else {
         "yt-dlp"
     });
+    let deno = tools.join(if cfg!(windows) { "deno.exe" } else { "deno" });
+    if !executable.is_file() || !deno.is_file() {
+        return Err(
+            "Direct Download tools are missing. Open the complete WaveRust package.".into(),
+        );
+    }
+    let mut runtime = std::ffi::OsString::from("deno:");
+    runtime.push(deno);
+    let mut stderr = tempfile::tempfile()?;
+    let mut command = Command::new(executable);
+    command.args([
+        "--quiet",
+        "--no-warnings",
+        "--no-js-runtimes",
+        "--js-runtimes",
+    ]);
+    command.arg(runtime);
     command
         .args([
             "--ignore-config",
@@ -124,7 +143,7 @@ fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) 
         .current_dir(directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr.try_clone()?);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -148,7 +167,30 @@ fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) 
         })();
         match state {
             Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) => return Err("Download failed. Check the link and update yt-dlp.".into()),
+            Ok(Some(status)) => {
+                let mut tail = Vec::new();
+                let offset = stderr.metadata()?.len().saturating_sub(4096);
+                stderr.seek(SeekFrom::Start(offset))?;
+                stderr.take(4096).read_to_end(&mut tail)?;
+                let error = String::from_utf8_lossy(&tail);
+                let detail = error
+                    .lines()
+                    .rev()
+                    .find_map(|line| line.trim().strip_prefix("ERROR: "));
+                let detail = detail.map(|line| {
+                    line.replace(url, "[link]")
+                        .chars()
+                        .filter(|ch| !ch.is_control())
+                        .take(450)
+                        .collect::<String>()
+                });
+                return Err(detail
+                    .map_or_else(
+                        || format!("Download failed ({status})."),
+                        |detail| format!("Download failed: {detail}"),
+                    )
+                    .into());
+            }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(error) => {
                 let _ = child.kill();
@@ -166,6 +208,16 @@ fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) 
     }
     progress.report_fraction(0.8)?;
     Ok(file.path())
+}
+
+fn download_tools_directory() -> Result<PathBuf> {
+    let executable = std::env::current_exe()?;
+    let folder = executable.parent().ok_or("Could not locate WaveRust.")?;
+    #[cfg(target_os = "macos")]
+    if folder.ends_with("Contents/MacOS") {
+        return Ok(folder.join("../Helpers"));
+    }
+    Ok(folder.join("tools"))
 }
 
 fn download_size(directory: &Path) -> Result<u64> {
