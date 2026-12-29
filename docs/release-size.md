@@ -26,3 +26,12 @@ bounded downloads, cancellation, temporary staging and atomic activation. Tool
 versions should stay usable offline after installation. Keep tools separate from
 user projects and settings, and retain the prior working version on failed updates.
 The current full bundle remains usable while that workflow is pending.
+
+## 0.4.5 local slim package
+
+The built Windows ZIP is 4.23 MiB, down from 67.66 MiB (about 94% smaller).
+The executable expands to 9.98 MiB. No download tools are in the slim ZIP;
+Settings provides their explicit installation path. `WaveRust-Setup.exe` is the
+same application binary with a filename-triggered native setup entry point.
+The macOS arm64 ZIP is approximately 5.3 MiB. These are local test artifacts,
+not published releases. Windows runtime acceptance is pending.

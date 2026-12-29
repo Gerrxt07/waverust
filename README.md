@@ -279,7 +279,7 @@ Install Rust with Cargo. Windows needs the MSVC build tools. On macOS, install t
 cargo run --locked --release
 ```
 
-On Apple Silicon, run `sh packaging/bundle-macos.sh` to create `target/dist/WaveRust.app`. For Windows, build the release EXE and pass it to `sh packaging/bundle-windows.sh path/to/waverust.exe` to make the ZIP. Both packaging scripts fetch pinned copies of the download tools and verify their checksums.
+On Apple Silicon, run `sh packaging/bundle-macos.sh` to create `target/dist/WaveRust.app`. For Windows, build the release EXE and pass it to `sh packaging/bundle-windows.sh path/to/waverust.exe` to make the ZIP. Packages are slim by default. Set `WAVERUST_BUNDLE_TOOLS=1` to also bundle pinned download tools with checksum verification. The Windows script also produces `WaveRust-Setup.exe`.
 
 ```sh
 cargo fmt --check
@@ -287,7 +287,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo test --locked
 ```
 
-## 0.4.5 work in progress
+## 0.4.5 local test build
 
 The transport includes a monitor volume fader beside the stereo meter. It shares
 its value with Settings and changes playback immediately without changing export levels.
@@ -302,3 +302,30 @@ The transport Metronome button toggles a playback-only click on the project beat
 grid. Audio settings offer the same switch and a separate click level. The first
 beat of each four-beat bar is accented. Tempo changes, seeks and loops use project
 positions; the click is excluded from all offline exports.
+
+Clip FX offers **Stretch and pitch → Apply to clip**. WaveRust prepares the sound
+in a cancellable background job and swaps it into playback. No export dialog is
+needed. It retains the original source and parameters in the project, including
+portable saves. Large clips take time to prepare; this is not a continuous audio
+callback time-stretch engine.
+
+Windows setup is available as `WaveRust-Setup.exe` or `WaveRust.exe --install`.
+It installs per user, creates a Start menu entry and supports uninstall without
+removing projects or AppData. Settings → General includes release checking and
+an update wizard for installed Windows copies. Close WaveRust before applying an
+update. Updates are staged, verified using the official GitHub asset digest and
+activated with rollback on file activation failure. macOS users replace the app
+with the newer published app package after checking for updates.
+
+Settings → General → Optional features installs download tools or the stem
+runtime only after user choice. Downloads require internet. Stem setup installs
+its own Python with uv, Demucs 4.0.1, PyTorch/torchaudio 2.8.0 and the htdemucs
+model; size depends on platform and can exceed 1 GB on Windows. The model and
+runtime remain available offline after setup. uv 0.14.0 bootstraps the private
+Python; its archive and the Deno/yt-dlp downloads are pinned and checksum-checked.
+Python and Python packages are fetched from their standard upstream repositories.
+These components remain outside the application bundle and user projects.
+
+The 0.4.5 Windows package is cross-built on macOS. Native Windows setup, audio
+mixer behavior and GUI acceptance still require Windows testing. Setup activation
+and rollback are also exercised by `packaging/test-maintenance.ps1` without GUI.

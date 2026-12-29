@@ -2,8 +2,8 @@
 
 ## 1. Stretch & Pitch live am Clip
 
-- [ ] Länge und Tonhöhe direkt am Clip in der Timeline ändern und das Ergebnis beim Abspielen im Projekt hören.
-- [ ] Änderungen als Clip-Einstellungen im Projekt speichern. Sie sollen sich später weiter ändern und rückgängig machen lassen. Fürs Vorhören soll kein WAV-Export nötig sein.
+- [x] Länge und Tonhöhe direkt am Clip in der Timeline ändern und das Ergebnis beim Abspielen im Projekt hören.
+- [x] Änderungen als Clip-Einstellungen im Projekt speichern. Sie sollen sich später weiter ändern und rückgängig machen lassen. Fürs Vorhören soll kein WAV-Export nötig sein.
 
 ## 2. Beat-Erkennung vorsichtig verfeinern
 
@@ -27,6 +27,8 @@ Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse no
 
 ## 5. WaveRust im Windows-Lautstärkemixer
 
+- [x] Codepfad prüfen: CPAL 0.16.0 nutzt unter Windows WASAPI im Shared-Modus; WaveRust besitzt bereits Namen/Icon/Versionsdaten. Kein eigener exklusiver Audioausgang nötig. Dies ersetzt keinen Windows-Praxistest.
+
 - [ ] Prüfen und sicherstellen, dass WaveRust bei laufender Wiedergabe als eigene App im Windows-Lautstärkemixer erscheint.
 - [ ] Unter Windows testen, dass sich WaveRust dort separat leiser stellen und stummschalten lässt, ohne andere Apps oder den Exportpegel zu beeinflussen.
 
@@ -35,11 +37,20 @@ Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse no
 - [x] Größe des veröffentlichten Windows-Pakets messen und reproduzierbar dokumentieren: [Messbericht](docs/release-size.md). EXE: 4,18 MiB komprimiert; Download-Werkzeuge: 63,47 MiB. Slim-Paket und Installation auf Abruf stehen noch aus.
 
 - [x] Windows-Einstellungen dauerhaft unter `%APPDATA%` speichern. Portable Nutzung kann mit `portable.txt` neben der EXE ihre Daten im Unterordner `WaveRust` ablegen. Ohne Marker bleibt der bestehende AppData-Pfad aktiv.
-- [ ] Für Releases neben der aktuellen portablen Version eine feste Installation anbieten.
-- [ ] Einen Update-Checker einbauen, der neue WaveRust-Versionen anzeigen kann.
-- [ ] Für fest installierte Versionen einen Update-Ablauf anbieten. Vorhandene Projekte und Einstellungen dabei erhalten.
-- [ ] Prüfen, ob ein eigener WaveRust-Installer sinnvoll und wartbar ist. Falls ja, einen passenden Installer bauen.
-- [ ] Release-Größe von EXE und Downloads untersuchen und messbar verkleinern. Die genannten 80 MB und 17 MB sind Beispiele, keine festen Ziele.
-- [ ] Prüfen, welche Laufzeit- und Feature-Werkzeuge (Deno, yt-dlp, Demucs und weitere) in der Release-Datei liegen müssen. Wo es zur Installation und Nutzerentscheidung passt, optionale Werkzeuge erst bei aktivierter Funktion laden und verwalten.
-- [ ] Verfügbarkeit, Download-Größe, Installationsort, Versionierung, Fehlerbehandlung und Offline-Nutzung optionaler Werkzeuge festlegen. Installierte Nutzung muss ohne erneutes Laden funktionieren.
+- [x] Für Releases neben der aktuellen portablen Version eine feste Installation anbieten.
+- [x] Einen Update-Checker einbauen, der neue WaveRust-Versionen anzeigen kann.
+- [x] Für fest installierte Windows-Versionen einen Update-Ablauf anbieten. Vorhandene Projekte und Einstellungen dabei erhalten.
+- [x] Prüfen, ob ein eigener WaveRust-Installer sinnvoll und wartbar ist. Falls ja, einen passenden Installer bauen.
+- [x] Release-Größe von EXE und Downloads untersuchen und messbar verkleinern. Die genannten 80 MB und 17 MB sind Beispiele, keine festen Ziele.
+- [x] Prüfen, welche Laufzeit- und Feature-Werkzeuge (Deno, yt-dlp, Demucs und weitere) in der Release-Datei liegen müssen. Wo es zur Installation und Nutzerentscheidung passt, optionale Werkzeuge erst bei aktivierter Funktion laden und verwalten.
+- [x] Verfügbarkeit, Download-Größe, Installationsort, Versionierung, Fehlerbehandlung und Offline-Nutzung optionaler Werkzeuge festlegen. Installierte Nutzung muss ohne erneutes Laden funktionieren.
 - [ ] Portable und installierte Nutzung sowie Update, Abbruch, fehlende Internetverbindung und bestehende Nutzerdaten in passenden Plattformtests prüfen.
+
+## Prüfstand 0.4.5
+
+- Stretch/Pitch: Clip-FX → Stretch and pitch → Auf Clip anwenden. Vorbereitung läuft im Hintergrund; danach ersetzt der Player den Mix ohne Exportdialog. Originalquelle und Parameter bleiben gespeichert, auch im portablen Projekt und beim Schneiden.
+- Installer: `WaveRust-Setup.exe` oder App mit `--install`. Pro Nutzer unter `%LOCALAPPDATA%\Programs\WaveRust`, Startmenü und Deinstallation ohne Löschung von AppData. Windows-Setup verwendet die bereits geladene EXE, kein zweiter Download nötig.
+- Updates: Einstellungen → Allgemein. Versionsprüfung auf allen unterstützten Plattformen, integriertes Anwenden für feste Windows-Installation. macOS-App wird weiter per App-Paket ersetzt.
+- Optionale Werkzeuge: Einstellungen → Allgemein → Optionale Funktionen. Verifizierte Deno/yt-dlp-Versionen; private Python-Laufzeit mit Demucs/PyTorch und htdemucs-Modell für macOS arm64 und Windows x64. Keine Änderung an System-Python oder PATH. Nach vollständiger Einrichtung arbeitet die Trennung offline.
+- Automatisch geprüft: portable Projektdateien mit Stretch-Original, Undo, Installer-Syntax, Aktivierung/Rücknahme, fehlendes Netz und Abbruch der macOS-Prozessgruppe.
+- Noch nicht belegbar auf diesem Mac: Windows-GUI, Windows-Lautstärkemixer und echte Windows-Installations-/Update-/Deinstallationsabläufe. Der konkrete Songfall benötigt weiterhin vom Nutzer bereitgestellte Audiodaten. Die offenen Kästchen oben bleiben dafür bewusst offen.
