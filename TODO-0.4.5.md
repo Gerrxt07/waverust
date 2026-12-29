@@ -18,8 +18,8 @@
 
 ## 4. Live-Ausgangslautstärke neben der Stereo-Pegelanzeige
 
-- [ ] Oben im Transportbereich direkt neben dem **Stereo Playback Meter** einen Regler für die Abhörlautstärke anbieten. Änderungen sollen während der Wiedergabe sofort hörbar sein.
-- [ ] Den Regler mit der vorhandenen Abhörlautstärke in den Einstellungen synchron halten. Spurpegel und Exportlautstärke bleiben davon unabhängig.
+- [x] Oben im Transportbereich direkt neben dem **Stereo Playback Meter** einen Regler für die Abhörlautstärke anbieten. Änderungen sollen während der Wiedergabe sofort hörbar sein.
+- [x] Den Regler mit der vorhandenen Abhörlautstärke in den Einstellungen synchron halten. Spurpegel und Exportlautstärke bleiben davon unabhängig.
 
 ## 5. WaveRust im Windows-Lautstärkemixer
 
@@ -28,7 +28,7 @@
 
 ## 6. Installation, Updates und kleinere Downloads
 
-- [ ] Windows-Einstellungen dauerhaft unter `%APPDATA%` speichern. Portable Nutzung soll ihre Einstellungen weiter neben der App behalten.
+- [x] Windows-Einstellungen dauerhaft unter `%APPDATA%` speichern. Portable Nutzung kann mit `portable.txt` neben der EXE ihre Daten im Unterordner `WaveRust` ablegen. Ohne Marker bleibt der bestehende AppData-Pfad aktiv.
 - [ ] Für Releases neben der aktuellen portablen Version eine feste Installation anbieten.
 - [ ] Einen Update-Checker einbauen, der neue WaveRust-Versionen anzeigen kann.
 - [ ] Für fest installierte Versionen einen Update-Ablauf anbieten. Vorhandene Projekte und Einstellungen dabei erhalten.

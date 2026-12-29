@@ -286,3 +286,14 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --locked
 ```
+
+## 0.4.5 work in progress
+
+The transport includes a monitor volume fader beside the stereo meter. It shares
+its value with Settings and changes playback immediately without changing export levels.
+
+Settings already persist in `%APPDATA%\WaveRust` on Windows. To opt into portable
+storage, create an empty `portable.txt` beside the executable. Settings and managed
+app data then use the `WaveRust` subfolder beside that executable. Copy existing
+settings and managed app data from AppData before switching; removing the marker
+restores the AppData location. The application folder must be writable in portable mode.

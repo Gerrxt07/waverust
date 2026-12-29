@@ -6,13 +6,29 @@ use waverust_audio::Result;
 
 const MAX_JSON_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Resolve user data independently of the current working directory.
+/// A marker beside the executable explicitly opts into portable storage.
 pub fn preferences_path() -> Option<PathBuf> {
+    if let Some(directory) = std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        && let Some(path) = portable_preferences(&directory)
+    {
+        return Some(path);
+    }
     #[cfg(target_os = "windows")]
     let path = std::env::var_os("APPDATA").map(PathBuf::from);
     #[cfg(not(target_os = "windows"))]
     let path = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join("Library/Application Support"));
     Some(path?.join("WaveRust/preferences.json"))
+}
+
+fn portable_preferences(directory: &Path) -> Option<PathBuf> {
+    directory
+        .join("portable.txt")
+        .is_file()
+        .then(|| directory.join("WaveRust/preferences.json"))
 }
 
 /// Find an installed tool without searching the app's working directory.
@@ -64,4 +80,23 @@ pub fn write(path: &Path, value: &impl Serialize) -> Result<()> {
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn portable_storage_requires_a_marker_file() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(portable_preferences(directory.path()), None);
+        std::fs::create_dir(directory.path().join("portable.txt")).unwrap();
+        assert_eq!(portable_preferences(directory.path()), None);
+        std::fs::remove_dir(directory.path().join("portable.txt")).unwrap();
+        File::create(directory.path().join("portable.txt")).unwrap();
+        assert_eq!(
+            portable_preferences(directory.path()),
+            Some(directory.path().join("WaveRust/preferences.json"))
+        );
+    }
 }

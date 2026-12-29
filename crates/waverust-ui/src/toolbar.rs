@@ -3,7 +3,7 @@ use crate::{
     theme::{MENU_BAR_H, MENU_ITEM_H, Palette, RADIUS},
     timeline::grid::time,
     widgets::{
-        TransportIcon, capsule_divider, control_feedback, field, readout, segmented_pair,
+        TransportIcon, capsule_divider, control_feedback, fader, field, readout, segmented_pair,
         transport_button,
     },
 };
@@ -341,9 +341,44 @@ pub fn command_bars(
                 if studio.preferences.show_playback_meter {
                     ui.add_space(16.0);
                     playback_meter(ui, studio, palette);
+                    monitor_volume(ui, studio);
                 }
             });
         });
+}
+
+fn monitor_volume(ui: &mut Ui, studio: &mut Studio) {
+    let lang = studio.preferences.language;
+    let label = lang.text("Monitor volume", "Abhörlautstärke");
+    let mut db = studio.preferences.master_db;
+    ui.add_space(8.0);
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().slider_width = 72.0;
+            fader(
+                ui,
+                true,
+                egui::Slider::new(&mut db, -60.0..=0.0)
+                    .step_by(1.0)
+                    .suffix(" dB"),
+            )
+            .on_hover_text(lang.text(
+                "Playback volume. The exported mix uses its own levels.",
+                "Ändert die Wiedergabelautstärke. Der Export nutzt eigene Pegel.",
+            ))
+            .on_hover_text(label)
+        })
+        .inner;
+    if response.changed() {
+        studio.edit_master_db(
+            db,
+            (response.dragged() || response.drag_stopped())
+                .then_some(waverust_core::history::Gesture::Master),
+        );
+    }
+    if response.drag_stopped() || (response.changed() && !response.dragged()) {
+        studio.persist_preferences();
+    }
 }
 
 #[derive(Clone, Copy)]
