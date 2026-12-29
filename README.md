@@ -297,3 +297,8 @@ storage, create an empty `portable.txt` beside the executable. Settings and mana
 app data then use the `WaveRust` subfolder beside that executable. Copy existing
 settings and managed app data from AppData before switching; removing the marker
 restores the AppData location. The application folder must be writable in portable mode.
+
+The transport Metronome button toggles a playback-only click on the project beat
+grid. Audio settings offer the same switch and a separate click level. The first
+beat of each four-beat bar is accented. Tempo changes, seeks and loops use project
+positions; the click is excluded from all offline exports.

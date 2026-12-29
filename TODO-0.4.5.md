@@ -7,14 +7,16 @@
 
 ## 2. Beat-Erkennung vorsichtig verfeinern
 
+Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse noch benötigt.
+
 - [ ] Den gemeldeten Fall nachstellen. WaveRust erkannte **80,00 BPM**. Anhand der Wellenform schien das Raster bei etwa **80,16–80,42 BPM** besser zu passen. Das ist eine visuelle Schätzung.
 - [ ] Prüfen, ob eine feinere Schätzung den Versatz zwischen Raster und Transienten über längere Passagen verringert. Den Testfall und bisher gut erkannte Stücke vergleichen. Die Änderung nur übernehmen, wenn die Erkennung dabei stabil bleibt.
 
 ## 3. Metronom für die Wiedergabe
 
-- [ ] Ein Metronom anbieten, das beim Abspielen dem BPM und der Taktposition des Projekts folgt.
-- [ ] Einen Ein-/Ausschalter in den Einstellungen und einen schnellen Zugriff per Transport-Button oder Tastenkürzel vorsehen.
-- [ ] Die Lautstärke des Metronoms separat einstellen können. Der Klick dient zum Abhören und bleibt aus dem Export.
+- [x] Ein Metronom anbieten, das beim Abspielen dem BPM und der Taktposition des Projekts folgt.
+- [x] Einen Ein-/Ausschalter in den Einstellungen und einen schnellen Zugriff per Transport-Button oder Tastenkürzel vorsehen.
+- [x] Die Lautstärke des Metronoms separat einstellen können. Der Klick dient zum Abhören und bleibt aus dem Export.
 
 ## 4. Live-Ausgangslautstärke neben der Stereo-Pegelanzeige
 

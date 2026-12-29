@@ -366,6 +366,8 @@ pub struct Preferences {
     pub audio_buffer_frames: Option<u32>,
     pub loop_playback: bool,
     pub master_db: f32,
+    pub metronome: bool,
+    pub metronome_db: f32,
     pub autosave: bool,
     pub history_limit: usize,
     pub audio_cache_mib: usize,
@@ -408,6 +410,8 @@ impl Default for Preferences {
             audio_buffer_frames: None,
             loop_playback: false,
             master_db: 0.0,
+            metronome: false,
+            metronome_db: -12.0,
             autosave: true,
             history_limit: 64,
             audio_cache_mib: 32,
@@ -445,6 +449,9 @@ impl Preferences {
     pub fn migrate(&mut self) {
         self.history_limit = self.history_limit.min(256);
         self.audio_cache_mib = self.audio_cache_mib.clamp(1, 256);
+        if !(-60.0..=0.0).contains(&self.metronome_db) {
+            self.metronome_db = -12.0;
+        }
         if !(-60.0..=0.0).contains(&self.master_db) {
             self.master_db = 0.0;
         }

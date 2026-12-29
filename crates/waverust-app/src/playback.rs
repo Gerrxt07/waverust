@@ -19,11 +19,20 @@ impl Studio {
         if self.playing
             && let Some(output) = self.output.as_deref()
         {
-            output.replace_mix(Mix::new_with_crossfade(
-                &self.session,
-                &self.audio,
-                self.preferences.auto_crossfade,
-            ));
+            output.replace_mix(
+                Mix::new_with_crossfade(
+                    &self.session,
+                    &self.audio,
+                    self.preferences.auto_crossfade,
+                )
+                .with_metronome(
+                    self.session.bpm,
+                    self.session.anchor,
+                    self.preferences
+                        .metronome
+                        .then_some(self.preferences.metronome_db),
+                ),
+            );
         }
     }
 
@@ -288,6 +297,13 @@ impl Studio {
     }
 
     pub(crate) fn play_mix(&mut self, mix: Mix, start: usize, looped: bool) {
+        let mix = mix.with_metronome(
+            self.session.bpm,
+            self.session.anchor,
+            self.preferences
+                .metronome
+                .then_some(self.preferences.metronome_db),
+        );
         let device = self.preferences.output_device.clone();
         let buffer = self.preferences.audio_buffer_frames;
         let master_db = self.preferences.master_db;

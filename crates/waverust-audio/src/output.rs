@@ -509,6 +509,9 @@ impl Render {
                 }
             }
             self.dynamics.process(&mut self.block[..self.valid]);
+            if let Some((bpm, anchor, db)) = self.mix.metronome {
+                add_metronome(&mut self.block[..self.valid], self.frame, bpm, anchor, db);
+            }
             self.frame += self.valid;
             self.offset = 0;
         }
@@ -540,6 +543,31 @@ impl Iterator for Render {
             self.right = self.project_frame();
         }
         Some(frame)
+    }
+}
+
+// Use absolute project positions so seeks and loop boundaries retain beat phase.
+fn add_metronome(output: &mut [Frame], start: usize, bpm: f64, anchor: usize, db: f32) {
+    let beat_frames = f64::from(SAMPLE_RATE) * 60.0 / bpm;
+    let length = f64::from(SAMPLE_RATE) * 0.012;
+    let gain = 0.3 * 10.0_f32.powf(db / 20.0);
+    for (index, frame) in output.iter_mut().enumerate() {
+        let position = (start as f64 + index as f64 - anchor as f64) / beat_frames;
+        let beat = position.floor();
+        let age = (position - beat) * beat_frames;
+        if age < length {
+            let frequency = if (beat as i64).rem_euclid(4) == 0 {
+                1800.0
+            } else {
+                1200.0
+            };
+            let click = (age * frequency * std::f64::consts::TAU / f64::from(SAMPLE_RATE)).sin()
+                as f32
+                * (1.0 - age / length) as f32
+                * gain;
+            frame[0] += click;
+            frame[1] += click;
+        }
     }
 }
 
@@ -655,5 +683,34 @@ mod tests {
         let first = source.by_ref().take(32).collect::<Vec<_>>();
         let second = source.skip(len - 32).take(32).collect::<Vec<_>>();
         assert_eq!(first, second);
+    }
+}
+
+#[cfg(test)]
+mod metronome_tests {
+    use super::*;
+
+    #[test]
+    fn click_phase_survives_seek_and_block_boundaries() {
+        let mut whole = vec![[0.0; 2]; 3000];
+        add_metronome(&mut whole, 1000, 120.0, 1024, -12.0);
+        let mut split = vec![[0.0; 2]; 3000];
+        add_metronome(&mut split[..400], 1000, 120.0, 1024, -12.0);
+        add_metronome(&mut split[400..], 1400, 120.0, 1024, -12.0);
+        assert_eq!(whole, split);
+        assert!(whole[..24].iter().all(|frame| *frame == [0.0; 2]));
+        assert!(whole[25..500].iter().any(|frame| frame[0].abs() > 0.001));
+        assert!(whole[1000..].iter().all(|frame| *frame == [0.0; 2]));
+    }
+
+    #[test]
+    fn click_is_excluded_from_offline_render() {
+        let session = waverust_core::Session::default();
+        let audio = Default::default();
+        let mix = Mix::new(&session, &audio).with_metronome(120.0, 0, Some(0.0));
+        let mut output = [[0.0; 2]; BLOCK];
+        mix.render_with_state(0, &mut output, &mut Default::default())
+            .unwrap();
+        assert_eq!(output, [[0.0; 2]; BLOCK]);
     }
 }

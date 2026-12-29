@@ -477,6 +477,31 @@ fn audio(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
         if master.drag_stopped() || (master.changed() && !master.dragged()) {
             studio.persist_preferences();
         }
+        let click = row(ui, t("Metronome", "Metronom"), |ui, id| {
+            checkbox(ui, palette, &mut studio.preferences.metronome, "").labelled_by(id)
+        });
+        let level = row(
+            ui,
+            t("Metronome volume", "Metronomlautstärke"),
+            |ui, id| {
+                fader(
+                    ui,
+                    true,
+                    egui::Slider::new(&mut studio.preferences.metronome_db, -60.0..=0.0)
+                        .step_by(1.0)
+                        .suffix(" dB"),
+                )
+                .labelled_by(id)
+                .on_hover_text(t(
+                    "Playback only. The click is excluded from exports.",
+                    "Nur beim Abhören. Der Klick bleibt aus dem Export.",
+                ))
+            },
+        );
+        if click.changed() || level.changed() {
+            studio.refresh_playing_mix();
+            changed = true;
+        }
         let prefs = &mut studio.preferences;
         row(ui, t("Output device", "Ausgabegerät"), |ui, id| {
             let caption = prefs

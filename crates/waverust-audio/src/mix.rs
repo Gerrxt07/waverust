@@ -39,6 +39,7 @@ impl TrackMixState {
 }
 
 pub struct Mix {
+    pub(crate) metronome: Option<(f64, usize, f32)>,
     tracks: Vec<TrackBus>,
     spectral: Option<waverust_dsp::spectral::Spectral>,
     pub end: usize,
@@ -46,6 +47,15 @@ pub struct Mix {
 }
 
 impl Mix {
+    /// Adds a playback-only click. Offline mix rendering does not use this flag.
+    pub fn with_metronome(mut self, bpm: f64, anchor: usize, db: Option<f32>) -> Self {
+        self.metronome = db
+            .filter(|db| db.is_finite())
+            .filter(|_| bpm.is_finite() && bpm > 0.0)
+            .map(|db| (bpm, anchor, db.clamp(-60.0, 0.0)));
+        self
+    }
+
     pub fn new(session: &Session, audio: &Library) -> Self {
         Self::new_with_crossfade(session, audio, false)
     }
@@ -104,6 +114,7 @@ impl Mix {
             })
             .then(waverust_dsp::spectral::Spectral::default);
         Self {
+            metronome: None,
             tracks,
             spectral,
             end: session.end(),

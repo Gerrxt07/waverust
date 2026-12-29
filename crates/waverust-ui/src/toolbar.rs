@@ -335,9 +335,19 @@ pub fn command_bars(
                                 .then_some(waverust_core::history::Gesture::Tempo),
                         );
                         studio.session.bpm = bpm;
+                        studio.refresh_playing_mix();
                     }
                     response.changed()
                 });
+                let label = studio.preferences.language.text("Metronome", "Metronom");
+                if ui
+                    .selectable_label(studio.preferences.metronome, label)
+                    .clicked()
+                {
+                    studio.preferences.metronome = !studio.preferences.metronome;
+                    studio.refresh_playing_mix();
+                    studio.persist_preferences();
+                }
                 if studio.preferences.show_playback_meter {
                     ui.add_space(16.0);
                     playback_meter(ui, studio, palette);
