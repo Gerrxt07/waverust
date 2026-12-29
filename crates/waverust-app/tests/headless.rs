@@ -746,3 +746,134 @@ fn stretch_is_editable_without_export_and_portable_project_keeps_original()
     assert!(studio.session.clip(id).unwrap().stretch.is_none());
     Ok(())
 }
+
+#[test]
+fn transient_snapping_aligns_the_attack_and_painting_does_not_duplicate() {
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.preferences.snap_to_beat = false;
+    studio.preferences.snap_to_clip_edges = false;
+    let path = PathBuf::from("pulse.wav");
+    studio
+        .audio
+        .insert(path.clone(), Arc::new(Audio::new(vec![[0.1; 2]; 3000])));
+    let anchor = studio.insert_clip_at_row(Clip::new(path.clone(), 0, 0, 3000), 0, 0);
+    studio.session.clip_mut(anchor).unwrap().transients = vec![1000];
+    let sample = studio.insert_clip_at_row(Clip::new(path.clone(), 900, 0, 20), 1, 900);
+    let movement = studio.plan_clip_move(sample, 0, 50, Some(100), false);
+    assert_eq!(movement.guide, Some(1000));
+    assert_eq!(movement.frames, 100);
+    studio.paint_sample = Some(path);
+    studio.preferences.snap = false;
+    studio.paint_clip(1, 4000);
+    let count = studio.session.tracks[1].clips.len();
+    studio.paint_clip(1, 4000);
+    assert_eq!(studio.session.tracks[1].clips.len(), count);
+}
+
+#[test]
+fn kick_replacement_and_warp_preserve_undo_and_source() -> waverust_audio::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("kick.wav");
+    let length = 4800;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.path = Some(folder.path().join("project.wave"));
+    studio.audio.insert(
+        path.clone(),
+        Arc::new(Audio::new(
+            (0..length)
+                .map(|i| {
+                    let value = (i as f32 * 0.1).sin() * 0.1;
+                    [value; 2]
+                })
+                .collect(),
+        )),
+    );
+    let id = studio.insert_clip_at_row(Clip::new(path.clone(), 0, 0, length), 0, 0);
+    storage::export(&path, &Mix::new(&studio.session, &studio.audio))?;
+    studio.session.clip_mut(id).unwrap().transients = vec![100, 2500];
+    let mut reversed = studio.session.clip(id).unwrap().effects.clone();
+    reversed.reversed = true;
+    studio.edit_clip_effects(
+        id,
+        waverust_app::effects::EffectEdit::Parameters(reversed),
+        None,
+    );
+    assert_eq!(studio.session.clip(id).unwrap().transients, [2299, 4699]);
+    studio.undo_or_redo(true);
+    assert_eq!(studio.session.clip(id).unwrap().transients, [100, 2500]);
+    let wait = |studio: &mut Studio| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.pending.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(studio.pending.is_none());
+    };
+    studio.replace_kicks(id, path.clone(), true);
+    wait(&mut studio);
+    assert_eq!(studio.session.tracks.len(), 2);
+    assert_eq!(
+        studio.session.tracks[1]
+            .clips
+            .iter()
+            .map(|clip| clip.start)
+            .collect::<Vec<_>>(),
+        [100, 2500]
+    );
+    assert!(studio.session.clip(id).unwrap().effects.silent);
+    studio.undo_or_redo(true);
+    assert_eq!(studio.session.tracks.len(), 1);
+    assert!(!studio.session.clip(id).unwrap().effects.silent);
+    use waverust_core::model::WarpMarker;
+    let markers = vec![
+        WarpMarker {
+            source: 0,
+            target: 0,
+        },
+        WarpMarker {
+            source: 2400,
+            target: 3600,
+        },
+        WarpMarker {
+            source: 4800,
+            target: 4800,
+        },
+    ];
+    studio.warp_clip(id, markers.clone());
+    wait(&mut studio);
+    let clip = studio.session.clip(id).unwrap();
+    assert_eq!(clip.stretch.as_ref().unwrap().warp, markers);
+    assert_eq!(clip.stretch.as_ref().unwrap().path, path);
+    assert!(studio.session.validate(&studio.audio));
+    let save = folder.path().join("warp.wave");
+    storage::save(&save, &studio.session)?;
+    let (reopened, library) = storage::open(&save)?;
+    assert!(reopened.validate(&library));
+    studio.undo_or_redo(true);
+    assert!(studio.session.clip(id).unwrap().stretch.is_none());
+    Ok(())
+}
+
+#[test]
+fn sample_folder_index_is_bounded_to_audio_and_skips_symlink_cycles() -> waverust_audio::Result<()>
+{
+    let folder = tempfile::tempdir()?;
+    std::fs::write(folder.path().join("kick.WAV"), b"index only")?;
+    std::fs::write(folder.path().join("notes.txt"), b"not audio")?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(folder.path(), folder.path().join("cycle"))?;
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.preferences.sample_folders = vec![folder.path().to_path_buf()];
+    studio.scan_samples();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while studio.pending.is_some() && std::time::Instant::now() < deadline {
+        studio.poll();
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(studio.pending.is_none());
+    assert_eq!(
+        studio.sample_index,
+        [folder.path().canonicalize()?.join("kick.WAV")]
+    );
+    Ok(())
+}

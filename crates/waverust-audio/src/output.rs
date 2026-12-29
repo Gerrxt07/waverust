@@ -154,7 +154,18 @@ impl AudioEngine for Output {
                 .transport
                 .as_ref()
                 .is_some_and(|transport| transport.state.cache_failed.load(Ordering::Acquire));
+            let detail = self.transport.as_ref().and_then(|transport| {
+                transport
+                    .state
+                    .render_error
+                    .lock()
+                    .ok()
+                    .and_then(|mut message| message.take())
+            });
             self.stop();
+            if let Some(detail) = detail {
+                return Some(detail);
+            }
             if cache_failed {
                 return Some(
                     "Decoded audio cache could not be read. Reopen or reimport the audio.".into(),
@@ -193,6 +204,7 @@ struct StreamState {
     stop: AtomicBool,
     failed: AtomicBool,
     cache_failed: AtomicBool,
+    render_error: std::sync::Mutex<Option<String>>,
     done: AtomicBool,
     ended: AtomicBool,
     consumed: AtomicUsize,
@@ -261,7 +273,7 @@ impl Transport {
         let state = Arc::new(StreamState::default());
         let (updates, receiver) = mpsc::channel();
         let mut render = Render::new(mix, start, looped, receiver, rate);
-        fill(&mut producer, &mut render, &state);
+        // The render worker also prepares plugin helpers; keep that work off the UI thread.
         let stream = output_stream(
             &device,
             &config,
@@ -310,6 +322,9 @@ fn fill(producer: &mut Producer<Frame>, render: &mut Render, state: &StreamState
     for _ in 0..producer.slots() {
         let Some(frame) = render.next() else {
             if render.cache_error {
+                if let Ok(mut message) = state.render_error.lock() {
+                    *message = render.error.take();
+                }
                 state.cache_failed.store(true, Ordering::Release);
                 state.failed.store(true, Ordering::Release);
             }
@@ -445,6 +460,7 @@ struct Render {
     left: Option<Frame>,
     right: Option<Frame>,
     cache_error: bool,
+    error: Option<String>,
 }
 
 impl Render {
@@ -464,30 +480,42 @@ impl Render {
             left: None,
             right: None,
             cache_error: false,
+            error: None,
         }
     }
 
     fn project_frame(&mut self) -> Option<Frame> {
         if self.offset == self.valid {
             let previous = self.updates.try_iter().last().map(|mix| {
-                let previous = (std::mem::replace(&mut self.mix, mix), self.tracks.clone());
+                let previous = (
+                    std::mem::replace(&mut self.mix, mix),
+                    std::mem::take(&mut self.tracks),
+                );
                 self.tracks.update_mix(&self.mix);
                 previous
             });
-            if self.frame >= self.mix.end {
-                if !self.looped || self.mix.end == 0 {
+            let [loop_start, end] = if self.looped {
+                self.mix.loop_range.unwrap_or([0, self.mix.end])
+            } else {
+                [0, self.mix.end]
+            };
+            if self.frame >= end || (self.looped && self.frame < loop_start) {
+                if !self.looped || end <= loop_start {
                     return None;
                 }
-                self.frame %= self.mix.end;
+                self.frame =
+                    loop_start + self.frame.saturating_sub(loop_start) % (end - loop_start);
+                self.tracks.restart_loop();
+                self.dynamics = crate::dynamics::DynamicsProcessor::new(self.mix.dynamics);
             }
-            self.valid = BLOCK.min(self.mix.end - self.frame);
+            self.valid = BLOCK.min(end - self.frame);
             let output = &mut self.block[..self.valid];
-            if self
+            if let Err(error) = self
                 .mix
                 .render_with_state(self.frame, output, &mut self.tracks)
-                .is_err()
             {
                 self.cache_error = true;
+                self.error = Some(error.to_string().chars().take(1000).collect());
                 return None;
             }
             if let Some((previous, mut tracks)) = previous {
@@ -604,7 +632,11 @@ impl AudioEngine for NullOutput {
         self.looped = looped;
         self.start = start;
         self.cursor_offset = 0;
-        self.end = mix.end;
+        self.end = if looped {
+            mix.loop_range.map_or(mix.end, |[_, to]| to.max(mix.end))
+        } else {
+            mix.end
+        };
     }
 
     fn update_loop(&self, _mix: Mix) {
@@ -712,5 +744,55 @@ mod metronome_tests {
         mix.render_with_state(0, &mut output, &mut Default::default())
             .unwrap();
         assert_eq!(output, [[0.0; 2]; BLOCK]);
+    }
+}
+
+#[cfg(test)]
+mod loop_region_tests {
+    use super::*;
+    use std::{path::PathBuf, sync::Arc};
+    use waverust_core::{Audio, Clip, Library, Session, Track};
+    #[test]
+    fn loop_can_include_silence_after_the_last_clip() {
+        let path = PathBuf::from("short.wav");
+        let library = Library::from([(path.clone(), Arc::new(Audio::new(vec![[0.2; 2]; 4])))]);
+        let mut track = Track::new("Kick".into(), 0);
+        track.clips.push(Clip::new(path, 0, 0, 4));
+        let mut session = Session::with_tracks(vec![track]);
+        session.loop_range = Some([0, 8]);
+        let mix = Mix::new(&session, &library);
+        assert_eq!(mix.end, 4);
+        let (_sender, receiver) = mpsc::channel();
+        let actual: Vec<_> = Render::new(mix, 0, true, receiver, SAMPLE_RATE)
+            .take(16)
+            .map(|frame| frame[0])
+            .collect();
+        assert_eq!(
+            actual,
+            [
+                0.2, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0, 0.2, 0.2, 0.2, 0.2, 0.0, 0.0, 0.0, 0.0
+            ]
+        );
+    }
+    #[test]
+    fn transport_repeats_only_the_selected_range() {
+        let path = PathBuf::from("loop.wav");
+        let library = Library::from([(
+            path.clone(),
+            Arc::new(Audio::new((0..10).map(|i| [i as f32 / 10.0; 2]).collect())),
+        )]);
+        let mut track = Track::new("Loop".into(), 0);
+        track.clips.push(Clip::new(path, 0, 0, 10));
+        let mut session = Session::with_tracks(vec![track]);
+        session.loop_range = Some([2, 5]);
+        let (_sender, receiver) = mpsc::channel();
+        let mut render = Render::new(Mix::new(&session, &library), 2, true, receiver, SAMPLE_RATE);
+        let actual: Vec<_> = render.by_ref().take(9).map(|frame| frame[0]).collect();
+        assert_eq!(actual, [0.2, 0.3, 0.4, 0.2, 0.3, 0.4, 0.2, 0.3, 0.4]);
+        let mut offline = [[0.0; 2]; 10];
+        Mix::new(&session, &library)
+            .render_unclamped(0, &mut offline)
+            .unwrap();
+        assert_eq!(offline[9], [0.9; 2]);
     }
 }

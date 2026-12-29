@@ -1,4 +1,5 @@
 mod clip_name;
+mod daw;
 pub mod dialogs;
 mod effects;
 pub mod file_drop;
@@ -10,6 +11,7 @@ mod spectrogram;
 pub mod theme;
 pub mod timeline;
 pub mod toolbar;
+mod vst;
 pub mod widgets;
 
 use dialogs::RfdDialogs;
@@ -43,7 +45,10 @@ pub struct WaveRustApp {
 impl WaveRustApp {
     pub fn new(ctx: &Context) -> Self {
         let notifier = Arc::new(EguiNotifier(ctx.clone()));
-        let studio = Studio::new(notifier);
+        let mut studio = Studio::new(notifier);
+        if studio.preferences.daw_mode && !studio.preferences.sample_folders.is_empty() {
+            studio.scan_samples();
+        }
         let logo =
             eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/waverust.png"))
                 .ok()
@@ -229,6 +234,8 @@ impl eframe::App for WaveRustApp {
             ctx.request_repaint_after(delay);
         }
         toolbar::status_bar(&self.studio, ctx, &palette);
+        daw::workspace_switch(ctx, &mut self.studio);
+        daw::library(ctx, &mut self.studio);
 
         egui::CentralPanel::default()
             .frame(
@@ -238,7 +245,11 @@ impl eframe::App for WaveRustApp {
             )
             .show(ctx, |ui| {
                 ui.multiply_opacity(editor_opacity);
-                timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
+                if self.studio.preferences.daw_mode {
+                    daw::arrangement(ui, &mut self.studio);
+                } else {
+                    timeline::arrangement(&mut self.studio, ui, &mut command, dropped);
+                }
             });
 
         effects::show(ctx, &mut self.studio);
@@ -301,6 +312,25 @@ pub fn run() -> eframe::Result {
     )
 }
 
+/// The same small binary provides the Windows per-user installer entry point.
+pub fn setup_entry() -> bool {
+    if waverust_audio::plugins::helper_entry() {
+        return true;
+    }
+    let install = std::env::args_os().any(|arg| arg == "--install")
+        || std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.file_stem()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+            })
+            .is_some_and(|name| name.contains("waverust-setup"));
+    if install && let Err(error) = waverust_app::maintenance::launch("install", false) {
+        eprintln!("{error}");
+    }
+    install
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,20 +366,4 @@ mod tests {
         let _ = ctx.run(input(), |ctx| assert!(app.show_splash(ctx, false)));
         assert!(app.editor_opened_at.is_none());
     }
-}
-
-/// The same small binary provides the Windows per-user installer entry point.
-pub fn setup_entry() -> bool {
-    let install = std::env::args_os().any(|arg| arg == "--install")
-        || std::env::current_exe()
-            .ok()
-            .and_then(|path| {
-                path.file_stem()
-                    .map(|name| name.to_string_lossy().to_lowercase())
-            })
-            .is_some_and(|name| name.contains("waverust-setup"));
-    if install && let Err(error) = waverust_app::maintenance::launch("install", false) {
-        eprintln!("{error}");
-    }
-    install
 }

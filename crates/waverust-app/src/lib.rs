@@ -23,3 +23,6 @@ pub use ports::{
 pub use state::{ClipDrag, FadeSide, MAX_TIMELINE_ZOOM, MIN_TIMELINE_ZOOM, MoveBy, Studio};
 
 pub mod maintenance;
+mod transients;
+
+mod daw;

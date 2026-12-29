@@ -41,6 +41,19 @@ pub fn toggle(ctx: &egui::Context, track: TrackId) {
     });
 }
 
+pub fn open_clip(ctx: &egui::Context, track: TrackId, clip: ClipId) {
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            egui::Id::new(PANEL_ID),
+            Panel {
+                track,
+                clip_tab: true,
+                clip: Some(clip),
+            },
+        )
+    });
+}
+
 pub fn close(ctx: &egui::Context) {
     ctx.data_mut(|data| data.remove::<Panel>(egui::Id::new(PANEL_ID)));
 }
@@ -80,6 +93,7 @@ pub fn show(ctx: &egui::Context, studio: &mut Studio) {
             } else {
                 let drag = track_controls(ui, &mut effects);
                 studio.edit_track_effects(panel.track, effects, drag);
+                crate::vst::panel(ui, studio, panel.track);
             }
         });
     });
@@ -148,6 +162,11 @@ struct Editor {
     profile: Vec<f32>,
     stretch_percent: f64,
     semitones: f64,
+    threshold: f32,
+    distance_ms: usize,
+    mute_source: bool,
+    warp: Vec<waverust_core::model::WarpMarker>,
+    media: Option<std::path::PathBuf>,
 }
 
 impl Default for Editor {
@@ -158,6 +177,11 @@ impl Default for Editor {
             profile: Vec::new(),
             stretch_percent: 100.0,
             semitones: 0.0,
+            threshold: 0.25,
+            distance_ms: 120,
+            mute_source: false,
+            warp: Vec::new(),
+            media: None,
         }
     }
 }
@@ -174,12 +198,44 @@ fn clip_controls(
         return;
     }
     let mut effects = clip.effects.clone();
+    let language = studio.preferences.language;
+    let mut phase_gesture = None;
+    ui.horizontal(|ui| {
+        let mut inverted = effects.invert_left && effects.invert_right;
+        if ui
+            .checkbox(
+                &mut inverted,
+                language.text("Invert polarity", "Polarität umkehren"),
+            )
+            .changed()
+        {
+            effects.invert_left = inverted;
+            effects.invert_right = inverted;
+        }
+        ui.checkbox(&mut effects.invert_left, "Ø L");
+        ui.checkbox(&mut effects.invert_right, "Ø R");
+    });
+    ui.horizontal(|ui| {
+        ui.label(language.text("Phase alignment", "Phasenabgleich"));
+        for (index, label) in ["L", "R"].into_iter().enumerate() {
+            let response = ui.add(
+                egui::DragValue::new(&mut effects.phase_delay[index])
+                    .range(-2048..=2048)
+                    .prefix(format!("{label} "))
+                    .suffix(" smp"),
+            );
+            if response.dragged() || response.drag_stopped() {
+                phase_gesture = Some(Gesture::ClipPhase(id, index));
+            }
+        }
+    });
     let source_length = clip
         .stretch
         .as_ref()
         .map_or(clip.length, |source| source.length);
     let stretch_percent = clip.length as f64 / source_length as f64 * 100.0;
     let pitch = clip.stretch.as_ref().map_or(0.0, |source| source.semitones);
+    let media = clip.path.clone();
     let editor_id = ui.id().with(id);
     let mut editor = ui
         .data_mut(|data| data.remove_temp::<Editor>(editor_id))
@@ -188,6 +244,12 @@ fn clip_controls(
             semitones: pitch,
             ..Editor::default()
         });
+    if editor.media.as_ref() != Some(&media) {
+        editor.media = Some(media);
+        editor.warp.clear();
+        editor.stretch_percent = stretch_percent;
+        editor.semitones = pitch;
+    }
     {
         let gain = fader(
             ui,
@@ -197,7 +259,8 @@ fn clip_controls(
                 .text(tr(ui, "Clip gain")),
         );
         let mut changed = gain.changed();
-        let mut gesture = (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id));
+        let mut gesture = phase_gesture
+            .or_else(|| (gain.dragged() || gain.drag_stopped()).then_some(Gesture::ClipGain(id)));
         ui.horizontal_wrapped(|ui| {
             changed |= ui
                 .checkbox(&mut effects.reversed, tr(ui, "Reverse"))
@@ -281,7 +344,7 @@ fn clip_controls(
                 });
             }
         });
-        if changed {
+        if changed || studio.clip(id).is_some_and(|clip| clip.effects != effects) {
             studio.edit_clip_effects_grouped(id, EffectEdit::Parameters(effects), None, gesture);
         }
         if ui
@@ -292,6 +355,56 @@ fn clip_controls(
             studio.crossfade_clip(id);
         }
         ui.separator();
+        ui.collapsing(studio.preferences.language.text("Transients and kick replacement", "Transienten und Kick-Ersatz"), |ui| {
+            let lang = studio.preferences.language;
+            ui.add(egui::Slider::new(&mut editor.threshold, 0.05..=0.9).text(lang.text("Threshold", "Schwellwert")));
+            ui.add(egui::DragValue::new(&mut editor.distance_ms).range(20..=2000).suffix(" ms"));
+            if ui.checkbox(&mut studio.preferences.snap_to_transients, lang.text("Snap to transients", "An Transienten einrasten")).changed() { studio.persist_preferences(); }
+            if ui.button(lang.text("Analyze transients", "Transienten analysieren")).clicked() { studio.analyze_transients(id, false, editor.threshold, editor.distance_ms); }
+            if ui.button(lang.text("Analyze kick hits", "Kick-Anschläge analysieren")).clicked() { studio.analyze_transients(id, true, editor.threshold, editor.distance_ms); }
+            let count = studio.clip(id).map_or(0, |clip| clip.transients.len());
+            ui.label(format!("{count} {}", lang.text("markers", "Marker")));
+            ui.checkbox(&mut editor.mute_source, lang.text("Mute entire source clip", "Gesamten Quellclip stummschalten"));
+            ui.label(lang.text("Triggers a new sample track at the markers. Use an isolated kick source for full replacement.", "Setzt eine neue Sample-Spur an den Markern. Für vollständigen Ersatz eine isolierte Kick-Quelle nutzen."));
+            if ui.add_enabled(count > 0, egui::Button::new(lang.text("Choose replacement kick…", "Ersatz-Kick wählen…"))).clicked()
+                && let Some(path) = rfd::FileDialog::new().add_filter("Audio", waverust_storage::EXTENSIONS).pick_file() { studio.replace_kicks(id, path, editor.mute_source); }
+        });
+        ui.collapsing(studio.preferences.language.text("Warp markers", "Warp-Marker"), |ui| {
+            let lang = studio.preferences.language;
+            if editor.warp.is_empty() {
+                editor.warp = studio.clip(id).and_then(|clip| clip.stretch.as_ref()).map(|source| source.warp.clone()).filter(|markers| !markers.is_empty()).unwrap_or_else(|| vec![
+                    waverust_core::model::WarpMarker { source: 0, target: 0 },
+                    waverust_core::model::WarpMarker { source: source_length, target: studio.clip(id).map_or(source_length, |clip| clip.length) },
+                ]);
+            }
+            ui.label(lang.text("Place the playhead inside the clip, add an anchor and move its target time. Apply to hear the warp.", "Abspielkopf im Clip setzen, Anker hinzufügen und dessen Zielzeit ändern. Anwenden macht den Warp hörbar."));
+            if ui.button(lang.text("Add at playhead", "Am Abspielkopf hinzufügen")).clicked() && editor.warp.len() < 64
+                && let Some(clip) = studio.clip(id) && studio.cursor > clip.start && studio.cursor < clip.end() {
+                    let target = if clip.effects.reversed { clip.end() - studio.cursor } else { studio.cursor - clip.start };
+                    if let Some(index) = editor.warp.windows(2).position(|pair| pair[0].target < target && target < pair[1].target) {
+                        let a = &editor.warp[index]; let b = &editor.warp[index+1];
+                        let source = a.source + ((target-a.target) as u64*(b.source-a.source) as u64/(b.target-a.target) as u64) as usize;
+                        if source > a.source && source < b.source { editor.warp.insert(index+1, waverust_core::model::WarpMarker { source, target }); }
+                    }
+            }
+            let mut remove = None;
+            for index in 1..editor.warp.len().saturating_sub(1) {
+                let from = editor.warp[index-1].target+1;
+                let to = editor.warp[index+1].target-1;
+                let source = editor.warp[index].source;
+                ui.horizontal(|ui| {
+                    ui.label(format!("{:.3} s →", source as f64 / f64::from(waverust_core::SAMPLE_RATE)));
+                    let mut seconds = editor.warp[index].target as f64/f64::from(waverust_core::SAMPLE_RATE);
+                    if ui.add(egui::DragValue::new(&mut seconds).range(from as f64/f64::from(waverust_core::SAMPLE_RATE)..=to as f64/f64::from(waverust_core::SAMPLE_RATE)).speed(0.001).suffix(" s")).changed() { editor.warp[index].target = (seconds*f64::from(waverust_core::SAMPLE_RATE)).round() as usize; }
+                    if ui.small_button("×").clicked() { remove = Some(index); }
+                });
+            }
+            if let Some(index) = remove { editor.warp.remove(index); }
+            if ui.button(lang.text("Apply warp", "Warp anwenden")).clicked() { studio.warp_clip(id, editor.warp.clone()); }
+            if ui.button(lang.text("Reset markers", "Marker zurücksetzen")).clicked() {
+                editor.warp = vec![waverust_core::model::WarpMarker { source: 0, target: 0 }, waverust_core::model::WarpMarker { source: source_length, target: studio.clip(id).map_or(source_length,|clip| clip.length) }];
+            }
+        });
         ui.collapsing(tr(ui, "Stretch and pitch"), |ui| {
             ui.label(studio.preferences.language.text(
                 "Prepared in the background; no export required.",

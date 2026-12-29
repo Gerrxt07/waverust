@@ -792,6 +792,17 @@ pub fn arrangement(
                         },
                     );
 
+                    for position in &clip.transients {
+                        let x = x_for_frame(clip.start + position);
+                        if shown.x_range().contains(x) { clip_painter.line_segment([pos2(x,shown.top()+CLIP_HEADER_HEIGHT),pos2(x,shown.bottom())],Stroke::new(1.0_f32,palette.accent)); }
+                    }
+                    if let Some(source) = &clip.stretch {
+                        for marker in source.warp.iter().skip(1).take(source.warp.len().saturating_sub(2)) {
+                            let target = if clip.effects.reversed { clip.length - marker.target } else { marker.target };
+                            let x = x_for_frame(clip.start+target);
+                            if shown.x_range().contains(x) { clip_painter.line_segment([pos2(x,shown.top()),pos2(x,shown.bottom())],Stroke::new(2.0_f32,palette.accent)); }
+                        }
+                    }
                     let header_bottom = (shown.top() + CLIP_HEADER_HEIGHT).min(shown.bottom());
                     let hitbox = if studio.range_tool {
                         Rect::from_min_max(shown.min, pos2(shown.right(), header_bottom))
@@ -1043,7 +1054,7 @@ pub fn arrangement(
                     let magnet = (studio.preferences.snap
                         && !free
                         && (studio.preferences.snap_to_beat
-                            || studio.preferences.snap_to_clip_edges))
+                            || studio.preferences.snap_to_clip_edges || studio.preferences.snap_to_transients))
                     .then_some(((8.0 / axis.scale) as usize).max(1));
                     let collapsed_group = track_rows.counts.contains_key(&anchor_row)
                         && !expanded.contains(&studio.session.tracks[anchor_row].id);

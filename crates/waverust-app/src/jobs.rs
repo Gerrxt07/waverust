@@ -17,6 +17,22 @@ pub enum ImportTarget {
 }
 
 pub enum Job {
+    SampleIndex(Vec<PathBuf>),
+    PaintSample(PathBuf, Arc<Audio>),
+    VstLoaded {
+        track: TrackId,
+        effect: waverust_core::model::VstEffect,
+    },
+    Transients {
+        original: Clip,
+        positions: Vec<usize>,
+    },
+    KickLoaded {
+        original: Clip,
+        path: PathBuf,
+        audio: Arc<Audio>,
+        mute_source: bool,
+    },
     MaintenanceOpened,
     MaintenanceDone,
     UpdateChecked(waverust_storage::updates::Release),

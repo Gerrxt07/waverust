@@ -355,6 +355,9 @@ pub struct Preferences {
     pub snap_to_beat: bool,
     pub snap_to_bar: bool,
     pub snap_to_clip_edges: bool,
+    pub snap_to_transients: bool,
+    pub daw_mode: bool,
+    pub sample_folders: Vec<std::path::PathBuf>,
     pub auto_overlap: bool,
     pub auto_crossfade: bool,
     pub drag_drop: bool,
@@ -399,6 +402,9 @@ impl Default for Preferences {
             snap_to_beat: true,
             snap_to_bar: false,
             snap_to_clip_edges: true,
+            snap_to_transients: true,
+            daw_mode: false,
+            sample_folders: Vec::new(),
             auto_overlap: true,
             auto_crossfade: true,
             drag_drop: true,
@@ -447,6 +453,8 @@ impl Preferences {
     }
 
     pub fn migrate(&mut self) {
+        self.sample_folders.retain(|path| path.is_absolute());
+        self.sample_folders.truncate(64);
         self.history_limit = self.history_limit.min(256);
         self.audio_cache_mib = self.audio_cache_mib.clamp(1, 256);
         if !(-60.0..=0.0).contains(&self.metronome_db) {
@@ -634,7 +642,7 @@ mod tests {
             )
         }));
         let resaved = serde_json::to_string(&preferences).unwrap();
-        assert!(!resaved.contains("folder"));
+        assert!(!resaved.contains("\"folder\":"));
         assert!(!resaved.contains("Library"));
         assert!(!resaved.contains("Insert"));
         assert!(!resaved.contains("Preview"));

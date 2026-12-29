@@ -37,6 +37,8 @@ pub enum FadeSide {
 pub struct Studio {
     pub session: Session,
     pub audio: Library,
+    pub paint_sample: Option<PathBuf>,
+    pub sample_index: Vec<PathBuf>,
     pub preferences: Preferences,
     pub selected: Option<ClipId>,
     pub track: Option<TrackId>,
@@ -104,6 +106,8 @@ impl Studio {
             preferences,
             session: Session::default(),
             audio: Library::new(),
+            paint_sample: None,
+            sample_index: Vec::new(),
             selected: None,
             track: None,
             cursor: 0,

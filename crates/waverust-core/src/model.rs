@@ -186,6 +186,9 @@ pub const GENERATED_SILENCE: &str = "waverust:silence";
 pub struct ClipEffects {
     pub gain_db: f32,
     pub reversed: bool,
+    pub invert_left: bool,
+    pub invert_right: bool,
+    pub phase_delay: [i32; 2],
     pub silent: bool,
     pub logarithmic_fades: bool,
     pub eq_db: [f32; 3],
@@ -196,6 +199,10 @@ pub struct ClipEffects {
 impl ClipEffects {
     pub fn valid(&self) -> bool {
         (-60.0..=60.0).contains(&self.gain_db)
+            && self
+                .phase_delay
+                .iter()
+                .all(|delay| (-2048..=2048).contains(delay))
             && self.eq_db.iter().all(|gain| (-18.0..=18.0).contains(gain))
             && (0.0..=1.0).contains(&self.noise_strength)
             && (self.noise_profile.is_empty()
@@ -247,9 +254,37 @@ impl RangeFade {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WarpMarker {
+    pub source: usize,
+    pub target: usize,
+}
+
+pub fn valid_warp(markers: &[WarpMarker], source_length: usize, output_length: usize) -> bool {
+    markers.is_empty()
+        || (markers.len() >= 2
+            && markers.len() <= 64
+            && markers
+                .first()
+                .is_some_and(|marker| marker.source == 0 && marker.target == 0)
+            && markers.last().is_some_and(|marker| {
+                marker.source == source_length && marker.target == output_length
+            })
+            && markers.windows(2).all(|pair| {
+                pair[0].source < pair[1].source
+                    && pair[0].target < pair[1].target
+                    && (0.25..=4.0).contains(
+                        &((pair[1].target - pair[0].target) as f64
+                            / (pair[1].source - pair[0].source) as f64),
+                    )
+            }))
+}
+
 /// Original source retained for non-destructive stretch and pitch edits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StretchSource {
+    #[serde(default)]
+    pub warp: Vec<WarpMarker>,
     pub path: PathBuf,
     pub offset: usize,
     pub length: usize,
@@ -258,6 +293,8 @@ pub struct StretchSource {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    #[serde(default)]
+    pub transients: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stretch: Option<StretchSource>,
     #[serde(default)]
@@ -283,6 +320,7 @@ impl Clip {
         Self {
             id: ClipId::NONE,
             stretch: None,
+            transients: Vec::new(),
             path,
             name: None,
             start,
@@ -313,6 +351,13 @@ impl Clip {
             let fades = self.fades_for_slice(start, length);
             Self {
                 id: ClipId::NONE,
+                transients: self
+                    .transients
+                    .iter()
+                    .copied()
+                    .filter(|&frame| frame >= start - self.start && frame < end - self.start)
+                    .map(|frame| frame - (start - self.start))
+                    .collect(),
                 stretch: self.stretch_for_slice(start, end),
                 path: self.path.clone(),
                 name: self.name.clone(),
@@ -334,6 +379,10 @@ impl Clip {
 
     fn stretch_for_slice(&self, start: usize, end: usize) -> Option<StretchSource> {
         let source = self.stretch.as_ref()?;
+        // A cut starts a new editable source at the audible processed media.
+        if !source.warp.is_empty() {
+            return None;
+        }
         let (left, right) = if self.effects.reversed {
             (self.end() - end, self.end() - start)
         } else {
@@ -342,6 +391,7 @@ impl Clip {
         let first = (left as u64 * source.length as u64 / self.length as u64) as usize;
         let last = (right as u64 * source.length as u64).div_ceil(self.length as u64) as usize;
         Some(StretchSource {
+            warp: Vec::new(),
             path: source.path.clone(),
             offset: source.offset + first,
             length: last.saturating_sub(first).max(1),
@@ -375,6 +425,13 @@ impl Clip {
         let right_length = self.length - left;
         let right = Self {
             id: ClipId::NONE,
+            transients: self
+                .transients
+                .iter()
+                .copied()
+                .filter(|&position| position >= left)
+                .map(|position| position - left)
+                .collect(),
             stretch: right_stretch,
             path: self.path.clone(),
             name: self.name.clone(),
@@ -389,6 +446,7 @@ impl Clip {
         if self.effects.reversed {
             self.offset += right_length;
         }
+        self.transients.retain(|&position| position < left);
         self.length = left;
         self.stretch = left_stretch;
         self.fade_in = self.fade_in.min(left);
@@ -420,8 +478,44 @@ impl TrackEffects {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VstParameter {
+    pub id: u32,
+    pub name: String,
+    pub value: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VstEffect {
+    pub path: PathBuf,
+    pub uid: String,
+    pub name: String,
+    pub bypass: bool,
+    pub state: Vec<u8>,
+    pub parameters: Vec<VstParameter>,
+}
+
+impl VstEffect {
+    pub fn valid(&self) -> bool {
+        self.path.is_absolute()
+            && self
+                .path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("vst3"))
+            && self.uid.len() <= 128
+            && self.name.len() <= 256
+            && self.state.len() <= 262144
+            && self.parameters.len() <= 2048
+            && self.parameters.iter().all(|parameter| {
+                parameter.name.len() <= 256 && (0.0..=1.0).contains(&parameter.value)
+            })
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Track {
+    #[serde(default)]
+    pub plugins: Vec<VstEffect>,
     #[serde(default)]
     pub id: TrackId,
     pub name: String,
@@ -487,6 +581,7 @@ impl Track {
             mute: false,
             solo: false,
             effects: TrackEffects::default(),
+            plugins: Vec::new(),
             stem_source: None,
             one_shots: false,
             clips: Vec::new(),
@@ -531,6 +626,8 @@ impl Dynamics {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
+    #[serde(default)]
+    pub loop_range: Option<[usize; 2]>,
     pub bpm: f64,
     pub anchor: usize,
     pub tracks: Vec<Track>,
@@ -551,6 +648,7 @@ const fn default_next_id() -> u64 {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            loop_range: None,
             bpm: 120.0,
             anchor: 0,
             tracks: Vec::new(),
@@ -751,16 +849,28 @@ impl Session {
 
     pub fn validate_layout(&self) -> bool {
         (MIN_BPM..=MAX_BPM).contains(&self.bpm)
+            && self
+                .loop_range
+                .is_none_or(|[start, end]| start < end && end <= MAX_FRAMES)
             && self.dynamics.valid()
             && self.anchor <= MAX_FRAMES
             && self.tracks.iter().all(|track| {
                 (0.0..=10.0).contains(&track.gain)
                     && (-1.0..=1.0).contains(&track.pan)
                     && track.effects.valid()
+                    && track.plugins.len() <= 8
+                    && track.plugins.iter().all(VstEffect::valid)
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
+                            && clip.transients.len() <= 100_000
+                            && clip
+                                .transients
+                                .iter()
+                                .all(|&position| position < clip.length)
+                            && clip.transients.windows(2).all(|pair| pair[0] < pair[1])
                             && clip.stretch.as_ref().is_none_or(|source| {
                                 source.length > 0
+                                    && valid_warp(&source.warp, source.length, clip.length)
                                     && (-12.0..=12.0).contains(&source.semitones)
                                     && source
                                         .offset

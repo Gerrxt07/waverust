@@ -301,6 +301,24 @@ impl Studio {
                 let beat = self.snap(start);
                 snapped = align(beat, start);
             }
+            if self.preferences.snap_to_transients {
+                for target in self
+                    .session
+                    .tracks
+                    .iter()
+                    .flat_map(|track| &track.clips)
+                    .filter(|clip| !ids.contains(&clip.id))
+                    .flat_map(|clip| {
+                        clip.transients
+                            .iter()
+                            .map(move |position| clip.start + position)
+                    })
+                {
+                    if let Some(candidate) = align(target, start) {
+                        snapped = Some(candidate);
+                    }
+                }
+            }
             if self.preferences.snap_to_clip_edges {
                 for target in std::iter::once(self.cursor).chain(
                     self.session

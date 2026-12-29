@@ -20,15 +20,23 @@ struct TrackBus {
     voices: Vec<Voice>,
     eq: Option<Eq>,
     dynamics: Dynamics,
+    plugins: Vec<waverust_core::model::VstEffect>,
 }
 
 /// Track processor history for one continuous playback or export stream.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct TrackMixState {
     dynamics: HashMap<(TrackId, usize), DynamicsProcessor>,
+    plugins: HashMap<(TrackId, usize), crate::plugins::Chain>,
 }
 
 impl TrackMixState {
+    pub fn restart_loop(&mut self) {
+        self.dynamics.clear();
+        for chain in self.plugins.values_mut() {
+            chain.primed = false;
+        }
+    }
     pub fn update_mix(&mut self, mix: &Mix) {
         self.dynamics.retain(|id, _| {
             mix.tracks
@@ -43,6 +51,9 @@ pub struct Mix {
     tracks: Vec<TrackBus>,
     spectral: Option<waverust_dsp::spectral::Spectral>,
     pub end: usize,
+    bpm: f64,
+    anchor: usize,
+    pub(crate) loop_range: Option<[usize; 2]>,
     pub dynamics: waverust_core::model::Dynamics,
 }
 
@@ -102,6 +113,7 @@ impl Mix {
                     voices,
                     eq: Eq::new(track.effects.eq_db),
                     dynamics: track.effects.dynamics,
+                    plugins: track.plugins.clone(),
                 });
             }
         }
@@ -118,6 +130,11 @@ impl Mix {
             tracks,
             spectral,
             end: session.end(),
+            bpm: session.bpm,
+            anchor: session.anchor,
+            loop_range: session
+                .loop_range
+                .filter(|[from, to]| from < to && *to <= waverust_core::MAX_FRAMES),
             dynamics: session.dynamics,
         }
     }
@@ -152,44 +169,88 @@ impl Mix {
     ) -> std::io::Result<()> {
         output.fill([0.0; 2]);
         for bus in &self.tracks {
-            if bus.eq.is_none() && !bus.dynamics.active() {
+            if bus.eq.is_none()
+                && !bus.dynamics.active()
+                && bus.plugins.iter().all(|plugin| plugin.bypass)
+            {
                 self.sum_voices(bus, start, output)?;
                 continue;
             }
+            let mut chain = if bus.plugins.iter().any(|plugin| !plugin.bypass) {
+                Some(match state.plugins.remove(&bus.key) {
+                    Some(chain) => chain,
+                    None => crate::plugins::Chain::new(&bus.plugins)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?,
+                })
+            } else {
+                None
+            };
+            let latency = chain.as_ref().map_or(0, |chain| chain.latency);
             let mut track_output = [[0.0; 2]; crate::output::BLOCK];
-            let mut context = [[0.0; 2]; crate::output::BLOCK + 2 * RADIUS];
-            let mut dynamics = bus.dynamics.active().then(|| {
-                let processor = state
-                    .dynamics
-                    .entry(bus.key)
-                    .or_insert_with(|| DynamicsProcessor::new(bus.dynamics));
-                processor.update_settings(bus.dynamics);
-                processor
-            });
+            if let Some(chain) = chain.as_mut()
+                && !chain.primed
+            {
+                for offset in (0..latency).step_by(crate::output::BLOCK) {
+                    let count = crate::output::BLOCK.min(latency - offset);
+                    let signal = &mut track_output[..count];
+                    self.render_bus_input(bus, start + offset, signal, state)?;
+                    chain
+                        .process(signal, start + offset, self.bpm, self.anchor)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
+                }
+                chain.primed = true;
+            }
             for (index, chunk) in output.chunks_mut(crate::output::BLOCK).enumerate() {
-                let start = start + index * crate::output::BLOCK;
+                let position = start + index * crate::output::BLOCK + latency;
                 let signal = &mut track_output[..chunk.len()];
-                if let Some(eq) = &bus.eq {
-                    let context = &mut context[..chunk.len() + 2 * RADIUS];
-                    context.fill([0.0; 2]);
-                    self.sum_voices(
-                        bus,
-                        start.saturating_sub(RADIUS),
-                        &mut context[RADIUS.saturating_sub(start)..],
-                    )?;
-                    eq.process(context, signal);
-                } else {
-                    signal.fill([0.0; 2]);
-                    self.sum_voices(bus, start, signal)?;
+                self.render_bus_input(bus, position, signal, state)?;
+                if let Some(chain) = chain.as_mut() {
+                    chain
+                        .process(signal, position, self.bpm, self.anchor)
+                        .map_err(|error| std::io::Error::other(error.to_string()))?;
                 }
-                if let Some(processor) = dynamics.as_deref_mut() {
-                    processor.process(signal);
-                }
-                for (dst, src) in chunk.iter_mut().zip(signal) {
-                    dst[0] += src[0];
-                    dst[1] += src[1];
+                for (destination, source) in chunk.iter_mut().zip(signal) {
+                    destination[0] += source[0];
+                    destination[1] += source[1];
                 }
             }
+            if let Some(chain) = chain {
+                state.plugins.insert(bus.key, chain);
+            }
+        }
+        if output.iter().flatten().any(|sample| !sample.is_finite()) {
+            return Err(std::io::Error::other("Mix contains non-finite audio"));
+        }
+        Ok(())
+    }
+
+    fn render_bus_input(
+        &self,
+        bus: &TrackBus,
+        start: usize,
+        output: &mut [Frame],
+        state: &mut TrackMixState,
+    ) -> std::io::Result<()> {
+        output.fill([0.0; 2]);
+        if let Some(eq) = &bus.eq {
+            let mut context = [[0.0; 2]; crate::output::BLOCK + 2 * RADIUS];
+            let context = &mut context[..output.len() + 2 * RADIUS];
+            self.sum_voices(
+                bus,
+                start.saturating_sub(RADIUS),
+                &mut context[RADIUS.saturating_sub(start)..],
+            )?;
+            eq.process(context, output);
+        } else {
+            self.sum_voices(bus, start, output)?;
+        }
+        if bus.dynamics.active() {
+            let processor = state
+                .dynamics
+                .entry(bus.key)
+                .or_insert_with(|| DynamicsProcessor::new(bus.dynamics));
+            processor.update_settings(bus.dynamics);
+            processor.process(output);
         }
         Ok(())
     }
@@ -278,14 +339,55 @@ impl Mix {
                 if voice.clip.effects.logarithmic_fades {
                     envelope = (10.0_f32.powf(2.0 * envelope) - 1.0) / 99.0;
                 }
-                dst[0] += src[0] * voice.gain[0] * envelope;
-                dst[1] += src[1] * voice.gain[1] * envelope;
+                dst[0] += src[0]
+                    * voice.gain[0]
+                    * envelope
+                    * if effects.invert_left { -1.0 } else { 1.0 };
+                dst[1] += src[1]
+                    * voice.gain[1]
+                    * envelope
+                    * if effects.invert_right { -1.0 } else { 1.0 };
             }
         }
         Ok(())
     }
 
     fn read_source(
+        voice: &Voice,
+        spectral: Option<&waverust_dsp::spectral::Spectral>,
+        source: usize,
+        samples: &mut [Frame],
+    ) -> std::io::Result<()> {
+        if voice.clip.effects.phase_delay == [0, 0] {
+            return Self::read_unshifted(voice, spectral, source, samples);
+        }
+        samples.fill([0.0; 2]);
+        let end = voice.clip.offset + voice.clip.length;
+        let mut scratch = [[0.0; 2]; crate::output::BLOCK + 2 * RADIUS];
+        for channel in 0..2 {
+            let delay = i64::from(voice.clip.effects.phase_delay[channel]);
+            let start = source as i64
+                - if voice.clip.effects.reversed {
+                    -delay
+                } else {
+                    delay
+                };
+            let padding = (voice.clip.offset as i64 - start)
+                .max(0)
+                .min(samples.len() as i64) as usize;
+            let first = (start + padding as i64).max(voice.clip.offset as i64) as usize;
+            let count = end.saturating_sub(first).min(samples.len() - padding);
+            if count > 0 {
+                Self::read_unshifted(voice, spectral, first, &mut scratch[..count])?;
+                for index in 0..count {
+                    samples[padding + index][channel] = scratch[index][channel];
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn read_unshifted(
         voice: &Voice,
         spectral: Option<&waverust_dsp::spectral::Spectral>,
         source: usize,
@@ -426,5 +528,34 @@ mod tests {
         Mix::new_with_crossfade(&session, &audio, true).render(0, &mut cross);
         assert!((cross[4][0] - 0.75).abs() < 1e-5);
         assert!((cross[5][0] - 0.75).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod polarity_tests {
+    use super::*;
+    use std::path::PathBuf;
+    #[test]
+    fn phase_delay_and_polarity_work_per_channel_in_both_directions() {
+        for reversed in [false, true] {
+            let path = PathBuf::from("impulse.wav");
+            let mut frames = vec![[0.0; 2]; 20];
+            frames[3] = [1.0; 2];
+            let library = Library::from([(path.clone(), Arc::new(Audio::new(frames)))]);
+            let mut track = waverust_core::Track::new("Phase".into(), 0);
+            let mut clip = Clip::new(path, 0, 0, 20);
+            clip.effects.phase_delay = [2, 0];
+            clip.effects.invert_right = true;
+            clip.effects.reversed = reversed;
+            track.clips.push(clip);
+            let session = Session::with_tracks(vec![track]);
+            let mut output = [[0.0; 2]; 20];
+            Mix::new(&session, &library)
+                .render_unclamped(0, &mut output)
+                .unwrap();
+            let at = if reversed { 16 } else { 3 };
+            assert_eq!(output[at], [0.0, -1.0]);
+            assert_eq!(output[at + 2], [1.0, 0.0]);
+        }
     }
 }

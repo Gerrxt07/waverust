@@ -7,6 +7,7 @@ pub enum Gesture {
     TrackPan(TrackId),
     TrackEffects(TrackId),
     ClipGain(ClipId),
+    ClipPhase(ClipId, usize),
     ClipNoise(ClipId),
     ClipEq(ClipId, usize),
     Tempo,

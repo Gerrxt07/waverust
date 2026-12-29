@@ -73,16 +73,27 @@ impl Studio {
             self.set_status(error);
         }
         if self.playing {
-            let end = self
-                .sample_preview_end
-                .unwrap_or_else(|| self.session.end());
+            let end = self.sample_preview_end.unwrap_or_else(|| {
+                if self.preferences.loop_playback {
+                    self.session
+                        .loop_range
+                        .map_or(self.session.end(), |[_, to]| to.max(self.session.end()))
+                } else {
+                    self.session.end()
+                }
+            });
             if let Some(position) = self.output.as_deref().and_then(AudioEngine::position) {
                 let frame = self.playback_start.saturating_add(position);
                 self.cursor = if self.sample_preview_end.is_none()
                     && self.preferences.loop_playback
                     && end > 0
                 {
-                    frame % end
+                    let [from, to] = self
+                        .session
+                        .loop_range
+                        .filter(|[a, b]| a < b && *b <= end)
+                        .unwrap_or([0, end]);
+                    from + frame.saturating_sub(from) % (to - from)
                 } else {
                     frame.min(end)
                 };
@@ -193,6 +204,68 @@ impl Studio {
                 }
                 self.set_tempo(guess);
             }
+            Ok(Job::SampleIndex(files)) => {
+                self.sample_index = files;
+            }
+            Ok(Job::PaintSample(path, audio)) => {
+                self.audio.insert(path.clone(), audio);
+                self.paint_sample = Some(path);
+            }
+            Ok(Job::VstLoaded { track, effect }) => {
+                if self
+                    .session
+                    .track(track)
+                    .is_some_and(|track| track.plugins.len() < 8)
+                {
+                    self.store_undo();
+                    if let Some(track) =
+                        self.session.tracks.iter_mut().find(|item| item.id == track)
+                    {
+                        track.plugins.push(effect);
+                    }
+                    self.refresh_playing_mix();
+                }
+            }
+            Ok(Job::Transients {
+                original,
+                positions,
+            }) => {
+                if self.clip(original.id) == Some(&original) {
+                    self.store_undo();
+                    let count = positions.len();
+                    if let Some(clip) = self.session.clip_mut(original.id) {
+                        clip.transients = positions;
+                    }
+                    self.set_status(format!("{count} transient markers"));
+                }
+            }
+            Ok(Job::KickLoaded {
+                original,
+                path,
+                audio,
+                mute_source,
+            }) => {
+                if self.clip(original.id) == Some(&original) {
+                    self.store_undo();
+                    self.audio.insert(path.clone(), audio.clone());
+                    if mute_source && let Some(source) = self.session.clip_mut(original.id) {
+                        source.effects.silent = true;
+                    }
+                    let track = self.session.add_track("Kick replacement".into());
+                    if let Some(row) = self.session.track_index(track) {
+                        self.session.tracks[row].one_shots = true;
+                        for &at in &original.transients {
+                            let start = original.start + at;
+                            let length = audio.len().min(waverust_core::MAX_FRAMES - start);
+                            if length > 0 {
+                                self.session
+                                    .insert_clip(track, Clip::new(path.clone(), start, 0, length));
+                            }
+                        }
+                    }
+                    self.refresh_playing_mix();
+                }
+            }
             Ok(Job::MaintenanceOpened) => self.set_status(self.preferences.language.text(
                 "Setup opened. Close WaveRust before applying an update.",
                 "Setup geöffnet. WaveRust vor dem Update schließen.",
@@ -267,6 +340,7 @@ impl Studio {
                 clip.offset = 0;
                 clip.length = length;
                 clip.stretch = Some(parameters);
+                clip.transients.clear();
                 clip.range_fades = original
                     .range_fades
                     .iter()
@@ -305,6 +379,7 @@ impl Studio {
                 clip.offset = 0;
                 clip.length = length;
                 clip.stretch = None;
+                clip.transients.clear();
                 clip.range_fades = original
                     .range_fades
                     .iter()
@@ -350,7 +425,13 @@ impl Studio {
 
     pub fn start(&mut self) {
         self.sample_preview_end = None;
-        let end = self.session.end();
+        let end = if self.preferences.loop_playback {
+            self.session
+                .loop_range
+                .map_or(self.session.end(), |[_, to]| to.max(self.session.end()))
+        } else {
+            self.session.end()
+        };
         if end == 0 {
             self.pause();
             return;
@@ -365,6 +446,20 @@ impl Studio {
     }
 
     pub(crate) fn play_mix(&mut self, mix: Mix, start: usize, looped: bool) {
+        let start = if looped && self.sample_preview_end.is_none() {
+            self.session
+                .loop_range
+                .filter(|[from, to]| from < to && *to <= waverust_core::MAX_FRAMES)
+                .map_or(start, |[from, to]| {
+                    if start < from || start >= to {
+                        from
+                    } else {
+                        start
+                    }
+                })
+        } else {
+            start
+        };
         let mix = mix.with_metronome(
             self.session.bpm,
             self.session.anchor,

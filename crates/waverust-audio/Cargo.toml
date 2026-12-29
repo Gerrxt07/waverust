@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+vst3-host = { version = "=0.13.0", default-features = false, features = ["process-isolation"] }
 cpal = "0.16"
 rtrb = "0.3"
 waverust-core = { path = "../waverust-core" }

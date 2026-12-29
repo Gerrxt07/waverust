@@ -255,7 +255,7 @@ pub fn command_bars(
                 .stroke(Stroke::new(1.0_f32, palette.hairline)),
         )
         .show(ctx, |ui| {
-            ui.horizontal_centered(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if transport_button(
                     ui,
@@ -339,6 +339,39 @@ pub fn command_bars(
                     }
                     response.changed()
                 });
+                let lang = studio.preferences.language;
+                if ui
+                    .selectable_label(studio.preferences.loop_playback, lang.text("Loop", "Loop"))
+                    .clicked()
+                {
+                    studio.preferences.loop_playback = !studio.preferences.loop_playback;
+                    studio.persist_preferences();
+                    studio.update_mix();
+                }
+                if ui
+                    .add_enabled(
+                        studio.range.is_some(),
+                        egui::Button::new(lang.text("Loop selection", "Auswahl loopen")),
+                    )
+                    .clicked()
+                    && let Some((from, to)) = studio.range
+                    && from < to
+                {
+                    studio.store_undo();
+                    studio.session.loop_range = Some([from, to]);
+                    studio.preferences.loop_playback = true;
+                    studio.persist_preferences();
+                    studio.update_mix();
+                }
+                if studio.session.loop_range.is_some()
+                    && ui
+                        .small_button(lang.text("Clear loop", "Loop löschen"))
+                        .clicked()
+                {
+                    studio.store_undo();
+                    studio.session.loop_range = None;
+                    studio.update_mix();
+                }
                 let label = studio.preferences.language.text("Metronome", "Metronom");
                 if ui
                     .selectable_label(studio.preferences.metronome, label)
@@ -350,8 +383,14 @@ pub fn command_bars(
                 }
                 if studio.preferences.show_playback_meter {
                     ui.add_space(16.0);
-                    playback_meter(ui, studio, palette);
-                    monitor_volume(ui, studio);
+                    ui.allocate_ui_with_layout(
+                        vec2(336.0, 32.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            playback_meter(ui, studio, palette);
+                            monitor_volume(ui, studio);
+                        },
+                    );
                 }
             });
         });

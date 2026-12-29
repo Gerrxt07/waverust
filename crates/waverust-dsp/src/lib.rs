@@ -10,3 +10,4 @@ pub trait Processor: Send {
 }
 
 pub mod stretch;
+pub mod transients;

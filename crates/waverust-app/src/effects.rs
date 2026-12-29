@@ -127,6 +127,12 @@ impl Studio {
                 self.session.split_clip(id, end);
             }
             if let Some(clip) = self.session.clip_mut(id) {
+                if clip.effects.reversed != effects.reversed {
+                    for marker in &mut clip.transients {
+                        *marker = clip.length - 1 - *marker;
+                    }
+                    clip.transients.reverse();
+                }
                 clip.effects = effects;
             }
             self.selected = Some(id);
@@ -269,6 +275,31 @@ impl Studio {
 
     /// Prepare editable clip media in the background without an export dialog.
     pub fn stretch_clip(&mut self, id: ClipId, percent: f64, semitones: f64) {
+        self.transform_clip(id, percent, semitones, None);
+    }
+    pub fn warp_clip(&mut self, id: ClipId, markers: Vec<waverust_core::model::WarpMarker>) {
+        let Some(clip) = self.clip(id) else {
+            return;
+        };
+        let source_length = clip
+            .stretch
+            .as_ref()
+            .map_or(clip.length, |source| source.length);
+        let semitones = clip.stretch.as_ref().map_or(0.0, |source| source.semitones);
+        self.transform_clip(
+            id,
+            clip.length as f64 / source_length as f64 * 100.0,
+            semitones,
+            Some(markers),
+        );
+    }
+    fn transform_clip(
+        &mut self,
+        id: ClipId,
+        percent: f64,
+        semitones: f64,
+        warp: Option<Vec<waverust_core::model::WarpMarker>>,
+    ) {
         if self.pending.is_some()
             || !(25.0..=400.0).contains(&percent)
             || !(-12.0..=12.0).contains(&semitones)
@@ -283,6 +314,7 @@ impl Studio {
                 .stretch
                 .clone()
                 .unwrap_or(waverust_core::model::StretchSource {
+                    warp: Vec::new(),
                     path: original.path.clone(),
                     offset: original.offset,
                     length: original.length,
@@ -292,6 +324,20 @@ impl Studio {
         let length = (parameters.length as f64 * percent / 100.0).round() as usize;
         if length == 0 || length > waverust_core::MAX_FRAMES.saturating_sub(original.start) {
             self.set_status("Stretch exceeds the timeline limit");
+            return;
+        }
+        if let Some(markers) = warp {
+            parameters.warp = markers;
+        } else if original.length != length {
+            for marker in &mut parameters.warp {
+                marker.target =
+                    (marker.target as u64 * length as u64 / original.length as u64) as usize;
+            }
+        }
+        if !waverust_core::model::valid_warp(&parameters.warp, parameters.length, length) {
+            self.set_status(
+                "Warp markers must stay ordered with segment ratios between 25% and 400%",
+            );
             return;
         }
         let remaining = waverust_storage::MAX_PROJECT_AUDIO
@@ -319,17 +365,34 @@ impl Studio {
             let mut done = 0;
             let (source, audio) =
                 waverust_storage::codec::prepare_managed_source(&directory, length, |write| {
-                    waverust_dsp::stretch::render(
-                        &audio,
-                        parameters.offset..parameters.offset + parameters.length,
-                        length,
-                        2.0_f64.powf(semitones / 12.0),
-                        |frames| {
-                            write(frames)?;
-                            done += frames.len();
-                            progress.report(done, length)
-                        },
-                    )
+                    let markers = if parameters.warp.is_empty() {
+                        vec![
+                            waverust_core::model::WarpMarker {
+                                source: 0,
+                                target: 0,
+                            },
+                            waverust_core::model::WarpMarker {
+                                source: parameters.length,
+                                target: length,
+                            },
+                        ]
+                    } else {
+                        parameters.warp.clone()
+                    };
+                    for pair in markers.windows(2) {
+                        waverust_dsp::stretch::render(
+                            &audio,
+                            parameters.offset + pair[0].source..parameters.offset + pair[1].source,
+                            pair[1].target - pair[0].target,
+                            2.0_f64.powf(semitones / 12.0),
+                            |frames| {
+                                write(frames)?;
+                                done += frames.len();
+                                progress.report(done, length)
+                            },
+                        )?;
+                    }
+                    Ok(())
                 })?;
             Ok(Job::ClipStretched {
                 original,
