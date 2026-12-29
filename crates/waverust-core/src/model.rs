@@ -247,8 +247,19 @@ impl RangeFade {
     }
 }
 
+/// Original source retained for non-destructive stretch and pitch edits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StretchSource {
+    pub path: PathBuf,
+    pub offset: usize,
+    pub length: usize,
+    pub semitones: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stretch: Option<StretchSource>,
     #[serde(default)]
     pub id: ClipId,
     pub path: PathBuf,
@@ -271,6 +282,7 @@ impl Clip {
     pub fn new(path: PathBuf, start: usize, offset: usize, length: usize) -> Self {
         Self {
             id: ClipId::NONE,
+            stretch: None,
             path,
             name: None,
             start,
@@ -301,6 +313,7 @@ impl Clip {
             let fades = self.fades_for_slice(start, length);
             Self {
                 id: ClipId::NONE,
+                stretch: self.stretch_for_slice(start, end),
                 path: self.path.clone(),
                 name: self.name.clone(),
                 start,
@@ -316,6 +329,23 @@ impl Clip {
                 range_fades: self.range_fades.clone(),
                 effects: self.effects.clone(),
             }
+        })
+    }
+
+    fn stretch_for_slice(&self, start: usize, end: usize) -> Option<StretchSource> {
+        let source = self.stretch.as_ref()?;
+        let (left, right) = if self.effects.reversed {
+            (self.end() - end, self.end() - start)
+        } else {
+            (start - self.start, end - self.start)
+        };
+        let first = (left as u64 * source.length as u64 / self.length as u64) as usize;
+        let last = (right as u64 * source.length as u64).div_ceil(self.length as u64) as usize;
+        Some(StretchSource {
+            path: source.path.clone(),
+            offset: source.offset + first,
+            length: last.saturating_sub(first).max(1),
+            semitones: source.semitones,
         })
     }
 
@@ -339,10 +369,13 @@ impl Clip {
         if !(self.start < frame && frame < self.end()) {
             return None;
         }
+        let right_stretch = self.stretch_for_slice(frame, self.end());
+        let left_stretch = self.stretch_for_slice(self.start, frame);
         let left = frame - self.start;
         let right_length = self.length - left;
         let right = Self {
             id: ClipId::NONE,
+            stretch: right_stretch,
             path: self.path.clone(),
             name: self.name.clone(),
             start: frame,
@@ -357,6 +390,7 @@ impl Clip {
             self.offset += right_length;
         }
         self.length = left;
+        self.stretch = left_stretch;
         self.fade_in = self.fade_in.min(left);
         self.fade_out = 0;
         Some(right)
@@ -725,6 +759,14 @@ impl Session {
                     && track.effects.valid()
                     && track.clips.iter().all(|clip| {
                         clip.length > 0
+                            && clip.stretch.as_ref().is_none_or(|source| {
+                                source.length > 0
+                                    && (-12.0..=12.0).contains(&source.semitones)
+                                    && source
+                                        .offset
+                                        .checked_add(source.length)
+                                        .is_some_and(|end| end <= MAX_FRAMES)
+                            })
                             && clip.effects.valid()
                             && clip.range_fades.iter().all(RangeFade::valid)
                             && clip.fade_in <= clip.length
@@ -749,6 +791,16 @@ impl Session {
                 .iter()
                 .flat_map(|track| &track.clips)
                 .all(|clip| {
+                    if clip.stretch.as_ref().is_some_and(|source| {
+                        !audio.get(&source.path).is_some_and(|audio| {
+                            source
+                                .offset
+                                .checked_add(source.length)
+                                .is_some_and(|end| end <= audio.len())
+                        })
+                    }) {
+                        return false;
+                    }
                     (clip.effects.silent && clip.path == std::path::Path::new(GENERATED_SILENCE))
                         || audio
                             .get(&clip.path)

@@ -216,6 +216,47 @@ impl Studio {
             }) => {
                 self.complete_stem_separation(original, directory, stems);
             }
+            Ok(Job::ClipStretched {
+                original,
+                parameters,
+                source,
+                audio,
+            }) => {
+                if self.clip(original.id) != Some(&original) {
+                    self.set_status("Clip changed during rendering");
+                    return;
+                }
+                let path = match source.persist() {
+                    Ok(path) => path,
+                    Err(error) => {
+                        self.set_status(format!("Could not store audio: {error}"));
+                        return;
+                    }
+                };
+                let length = audio.len();
+                self.store_undo();
+                self.audio.insert(path.clone(), audio);
+                let mut clip = original.clone();
+                clip.path = path;
+                clip.offset = 0;
+                clip.length = length;
+                clip.stretch = Some(parameters);
+                clip.range_fades = original
+                    .range_fades
+                    .iter()
+                    .filter_map(|fade| fade.rescaled(original.offset, original.length, length))
+                    .collect();
+                clip.fade_in =
+                    (original.fade_in as u64 * length as u64 / original.length as u64) as usize;
+                clip.fade_out =
+                    (original.fade_out as u64 * length as u64 / original.length as u64) as usize;
+                if let Some(target) = self.session.clip_mut(original.id) {
+                    *target = clip;
+                }
+                self.range = None;
+                self.refresh_playing_mix();
+                self.set_status("Stretch and pitch ready");
+            }
             Ok(Job::ClipRendered {
                 original,
                 path,
@@ -237,6 +278,7 @@ impl Studio {
                 clip.path = path;
                 clip.offset = 0;
                 clip.length = length;
+                clip.stretch = None;
                 clip.range_fades = original
                     .range_fades
                     .iter()

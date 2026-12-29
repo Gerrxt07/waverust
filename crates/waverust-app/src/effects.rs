@@ -267,6 +267,79 @@ impl Studio {
         self.set_status("Crossfade added");
     }
 
+    /// Prepare editable clip media in the background without an export dialog.
+    pub fn stretch_clip(&mut self, id: ClipId, percent: f64, semitones: f64) {
+        if self.pending.is_some()
+            || !(25.0..=400.0).contains(&percent)
+            || !(-12.0..=12.0).contains(&semitones)
+        {
+            return;
+        }
+        let Some(original) = self.clip(id).cloned() else {
+            return;
+        };
+        let mut parameters =
+            original
+                .stretch
+                .clone()
+                .unwrap_or(waverust_core::model::StretchSource {
+                    path: original.path.clone(),
+                    offset: original.offset,
+                    length: original.length,
+                    semitones: 0.0,
+                });
+        parameters.semitones = semitones;
+        let length = (parameters.length as f64 * percent / 100.0).round() as usize;
+        if length == 0 || length > waverust_core::MAX_FRAMES.saturating_sub(original.start) {
+            self.set_status("Stretch exceeds the timeline limit");
+            return;
+        }
+        let remaining = waverust_storage::MAX_PROJECT_AUDIO
+            .saturating_sub(self.audio.values().map(|file| file.len()).sum());
+        if length > remaining {
+            self.set_status("Rendered source would exceed the project's audio limit");
+            return;
+        }
+        let Some(audio) = self.audio.get(&parameters.path).cloned() else {
+            return;
+        };
+        let directory = self
+            .path
+            .as_ref()
+            .map(|path| path.with_extension("wave.audio"))
+            .or_else(|| {
+                waverust_storage::preferences_path()
+                    .map(|path| path.with_file_name("Generated Audio"))
+            });
+        let Some(directory) = directory else {
+            self.set_status("Save your project before processing audio.");
+            return;
+        };
+        self.controlled_job("Preparing stretch and pitch…", move |progress| {
+            let mut done = 0;
+            let (source, audio) =
+                waverust_storage::codec::prepare_managed_source(&directory, length, |write| {
+                    waverust_dsp::stretch::render(
+                        &audio,
+                        parameters.offset..parameters.offset + parameters.length,
+                        length,
+                        2.0_f64.powf(semitones / 12.0),
+                        |frames| {
+                            write(frames)?;
+                            done += frames.len();
+                            progress.report(done, length)
+                        },
+                    )
+                })?;
+            Ok(Job::ClipStretched {
+                original,
+                parameters,
+                source,
+                audio: Arc::new(audio),
+            })
+        });
+    }
+
     /// Render source audio into a new WAV, keeping the original available for undo.
     pub fn render_clip(&mut self, id: ClipId, length: usize, semitones: f64, path: PathBuf) {
         let Some(clip) = self.clip(id).cloned() else {

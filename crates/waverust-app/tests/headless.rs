@@ -669,3 +669,80 @@ fn merge_creates_internal_audio_without_a_dialog_and_reopens() -> waverust_audio
     );
     Ok(())
 }
+
+#[test]
+fn stretch_is_editable_without_export_and_portable_project_keeps_original()
+-> waverust_audio::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let original = folder.path().join("tone.wav");
+    let length = SAMPLE_RATE as usize / 4;
+    let audio = Arc::new(Audio::new(
+        (0..length)
+            .map(|i| {
+                let sample =
+                    (std::f32::consts::TAU * 220.0 * i as f32 / SAMPLE_RATE as f32).sin() * 0.3;
+                [sample; 2]
+            })
+            .collect(),
+    ));
+    let mut studio = Studio::with_preferences(Preferences::default());
+    studio.path = Some(folder.path().join("source.wave"));
+    studio.audio.insert(original.clone(), audio);
+    let id = studio.insert_clip_at_row(Clip::new(original.clone(), 100, 0, length), 0, 100);
+    let mut source_track = Track::new("Source".into(), 0);
+    source_track
+        .clips
+        .push(Clip::new(original.clone(), 0, 0, length));
+    storage::export(
+        &original,
+        &Mix::new(
+            &waverust_core::Session::with_tracks(vec![source_track]),
+            &studio.audio,
+        ),
+    )?;
+    let wait = |studio: &mut Studio| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while studio.pending.is_some() && std::time::Instant::now() < deadline {
+            studio.poll();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(studio.pending.is_none());
+    };
+    studio.stretch_clip(id, 150.0, 3.0);
+    wait(&mut studio);
+    let clip = studio.session.clip(id).unwrap();
+    assert_eq!(clip.length, length * 3 / 2);
+    assert_eq!(clip.stretch.as_ref().unwrap().path, original);
+    assert_eq!(clip.stretch.as_ref().unwrap().semitones, 3.0);
+    let mut cut = clip.clone();
+    let right = cut.split(clip.start + clip.length / 2).unwrap();
+    assert!(cut.stretch.is_some() && right.stretch.is_some());
+    assert_eq!(
+        cut.stretch.as_ref().unwrap().length + right.stretch.as_ref().unwrap().length,
+        length
+    );
+    let copy_folder = tempfile::tempdir()?;
+    let copy = copy_folder.path().join("portable.wave");
+    storage::project::save_portable(&copy, &studio.session)?;
+    let (reopened, library) = storage::open(&copy)?;
+    assert!(reopened.validate(&library));
+    assert!(
+        reopened
+            .clip(id)
+            .unwrap()
+            .stretch
+            .as_ref()
+            .unwrap()
+            .path
+            .starts_with(copy_folder.path().canonicalize()?)
+    );
+    studio.stretch_clip(id, 100.0, 0.0);
+    wait(&mut studio);
+    assert_eq!(studio.session.clip(id).unwrap().length, length);
+    studio.run(Action::Undo, &NoopDialogs);
+    assert_eq!(studio.session.clip(id).unwrap().length, length * 3 / 2);
+    studio.run(Action::Undo, &NoopDialogs);
+    assert_eq!(studio.session.clip(id).unwrap().path, original);
+    assert!(studio.session.clip(id).unwrap().stretch.is_none());
+    Ok(())
+}

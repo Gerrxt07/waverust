@@ -42,6 +42,12 @@ pub enum Job {
         directory: tempfile::TempDir,
         stems: [(PathBuf, Arc<Audio>); 4],
     },
+    ClipStretched {
+        original: Clip,
+        parameters: waverust_core::model::StretchSource,
+        source: waverust_storage::codec::ManagedSource,
+        audio: Arc<Audio>,
+    },
     ClipRendered {
         original: Clip,
         path: PathBuf,

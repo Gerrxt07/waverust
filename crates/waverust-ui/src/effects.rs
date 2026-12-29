@@ -174,11 +174,20 @@ fn clip_controls(
         return;
     }
     let mut effects = clip.effects.clone();
-    let source_length = clip.length;
+    let source_length = clip
+        .stretch
+        .as_ref()
+        .map_or(clip.length, |source| source.length);
+    let stretch_percent = clip.length as f64 / source_length as f64 * 100.0;
+    let pitch = clip.stretch.as_ref().map_or(0.0, |source| source.semitones);
     let editor_id = ui.id().with(id);
     let mut editor = ui
         .data_mut(|data| data.remove_temp::<Editor>(editor_id))
-        .unwrap_or_default();
+        .unwrap_or(Editor {
+            stretch_percent,
+            semitones: pitch,
+            ..Editor::default()
+        });
     {
         let gain = fader(
             ui,
@@ -284,6 +293,22 @@ fn clip_controls(
         }
         ui.separator();
         ui.collapsing(tr(ui, "Stretch and pitch"), |ui| {
+            ui.label(studio.preferences.language.text(
+                "Prepared in the background; no export required.",
+                "Wird im Hintergrund vorbereitet; kein Export nötig.",
+            ));
+            if ui
+                .button(
+                    studio
+                        .preferences
+                        .language
+                        .text("Use current values", "Aktuelle Werte laden"),
+                )
+                .clicked()
+            {
+                editor.stretch_percent = stretch_percent;
+                editor.semitones = pitch;
+            }
             ui.add(
                 egui::DragValue::new(&mut editor.stretch_percent)
                     .range(25.0..=400.0)
@@ -304,6 +329,20 @@ fn clip_controls(
                 "{:.3} s",
                 length as f64 / f64::from(waverust_core::SAMPLE_RATE)
             ));
+            if ui
+                .add_enabled(
+                    studio.pending.is_none(),
+                    egui::Button::new(
+                        studio
+                            .preferences
+                            .language
+                            .text("Apply to clip", "Auf Clip anwenden"),
+                    ),
+                )
+                .clicked()
+            {
+                studio.stretch_clip(id, editor.stretch_percent, editor.semitones);
+            }
             if ui.button(tr(ui, "Render to new WAV…")).clicked()
                 && let Some(path) = rfd::FileDialog::new()
                     .set_title(tr(ui, "Save rendered clip"))

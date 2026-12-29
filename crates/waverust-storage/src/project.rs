@@ -20,7 +20,10 @@ fn source_paths(session: &mut Session) -> impl Iterator<Item = &mut PathBuf> {
         .tracks
         .iter_mut()
         .flat_map(|track| &mut track.clips)
-        .map(|clip| &mut clip.path)
+        .flat_map(|clip| {
+            std::iter::once(&mut clip.path)
+                .chain(clip.stretch.iter_mut().map(|source| &mut source.path))
+        })
         .chain(
             session
                 .pattern
@@ -212,7 +215,10 @@ pub fn open_project(
                     !(clip.effects.silent
                         && clip.path == Path::new(waverust_core::model::GENERATED_SILENCE))
                 })
-                .map(|clip| &clip.path)
+                .flat_map(|clip| {
+                    std::iter::once(&clip.path)
+                        .chain(clip.stretch.iter().map(|source| &source.path))
+                })
         })
         .chain(session.pattern.lanes.iter().map(|lane| &lane.sample))
         .collect();
