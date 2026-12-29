@@ -282,6 +282,38 @@ mod tests {
     }
 
     #[test]
+    fn fractional_slow_tempos_keep_grid_aligned_over_two_minutes() {
+        // Known pulse positions, not an assumed BPM from a commercial recording.
+        for expected in [80.0, 80.16, 80.29, 80.42, 120.0, 166.52] {
+            let period = beat_frames(expected);
+            let offset = 6137;
+            let mut frames = vec![[0.0; 2]; SAMPLE_RATE as usize * 120];
+            let mut beat = 0;
+            loop {
+                let at = offset + (beat as f64 * period).round() as usize;
+                if at + HOP >= frames.len() {
+                    break;
+                }
+                // Accent bars; missing pulses exercise incomplete rhythm data.
+                if beat % 13 != 7 {
+                    let amplitude = if beat % 4 == 0 { 0.8 } else { 0.5 };
+                    frames[at..at + HOP].fill([amplitude; 2]);
+                }
+                beat += 1;
+            }
+            let found = detect(&frames).expect("known pulse train");
+            let probe = offset + ((beat - 2) as f64 * period).round() as usize;
+            let drift = snap(probe, found.bpm, found.first_beat).abs_diff(probe);
+            eprintln!(
+                "expected {expected:.2}, detected {:.5}, final drift {drift} frames",
+                found.bpm
+            );
+            assert!((found.bpm - expected).abs() < 0.01, "{expected}: {found:?}");
+            assert!(drift <= HOP * 2, "{expected}: {drift} frames");
+        }
+    }
+
+    #[test]
     fn locates_a_steady_section_after_an_irregular_intro() {
         let intro = SAMPLE_RATE as usize * 24;
         let mut frames = vec![[0.0; 2]; intro + SAMPLE_RATE as usize * 24];

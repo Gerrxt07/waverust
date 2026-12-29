@@ -9,6 +9,8 @@
 
 Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse noch benötigt.
 
+- [x] Eigene Testsignale über zwei Minuten prüfen: 80,00 / 80,16 / 80,29 / 80,42 sowie 120,00 und 166,52 BPM, mit ausgelassenen Pulsen. Bestehende Erkennung trifft alle Tempi; Endversatz 17–35 Samples (unter 1 ms). Daher keine Änderung am Algorithmus ohne belegten Fehler beim echten Song.
+
 - [ ] Den gemeldeten Fall nachstellen. WaveRust erkannte **80,00 BPM**. Anhand der Wellenform schien das Raster bei etwa **80,16–80,42 BPM** besser zu passen. Das ist eine visuelle Schätzung.
 - [ ] Prüfen, ob eine feinere Schätzung den Versatz zwischen Raster und Transienten über längere Passagen verringert. Den Testfall und bisher gut erkannte Stücke vergleichen. Die Änderung nur übernehmen, wenn die Erkennung dabei stabil bleibt.
 
@@ -29,6 +31,8 @@ Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse no
 - [ ] Unter Windows testen, dass sich WaveRust dort separat leiser stellen und stummschalten lässt, ohne andere Apps oder den Exportpegel zu beeinflussen.
 
 ## 6. Installation, Updates und kleinere Downloads
+
+- [x] Größe des veröffentlichten Windows-Pakets messen und reproduzierbar dokumentieren: [Messbericht](docs/release-size.md). EXE: 4,18 MiB komprimiert; Download-Werkzeuge: 63,47 MiB. Slim-Paket und Installation auf Abruf stehen noch aus.
 
 - [x] Windows-Einstellungen dauerhaft unter `%APPDATA%` speichern. Portable Nutzung kann mit `portable.txt` neben der EXE ihre Daten im Unterordner `WaveRust` ablegen. Ohne Marker bleibt der bestehende AppData-Pfad aktiv.
 - [ ] Für Releases neben der aktuellen portablen Version eine feste Installation anbieten.
