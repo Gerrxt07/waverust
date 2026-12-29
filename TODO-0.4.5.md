@@ -46,7 +46,21 @@ Testfall: https://youtu.be/vKd-QbLQ8xY — lokale Audiodatei für die Analyse no
 - [x] Verfügbarkeit, Download-Größe, Installationsort, Versionierung, Fehlerbehandlung und Offline-Nutzung optionaler Werkzeuge festlegen. Installierte Nutzung muss ohne erneutes Laden funktionieren.
 - [ ] Portable und installierte Nutzung sowie Update, Abbruch, fehlende Internetverbindung und bestehende Nutzerdaten in passenden Plattformtests prüfen.
 
+## 7. DAW-Modus und Timing-Werkzeuge
+
+- [x] Eigener DAW-Arbeitsbereich mit Sample-Bibliothek, eigenen Ordnern und Takt-/Sechzehntel-Raster.
+- [x] Linksklick setzt Clips direkt im Arrangement, Rechtsklick entfernt sie. Undo stellt sie wieder her.
+- [x] Transienten erkennen, anzeigen, speichern und als Snap-Ziele nutzen.
+- [x] Neue Kicks an erkannten Anschlägen setzen; Quellclip nur auf Wunsch stummschalten.
+- [x] Warp-Marker am Clip bearbeiten und das Ergebnis im Hintergrund vorbereiten, mit Originalquelle, Projektspeicherung und Undo.
+- [x] Polarität pro Kanal und Kanalversatz in Samples einstellen.
+- [x] Loop-Bereich aus der Zeitauswahl speichern und bei der Wiedergabe nutzen.
+- [x] VST3-Host mit passender Lizenz einbinden: Effektketten, Parameteransicht, Bypass, Reihenfolge, Zustand, isolierte Prozesse und Latenzausgleich.
+- [ ] Native Windows-Abnahme und Kompatibilität mit den tatsächlich verwendeten VST3-Effekten prüfen. Der weitere macOS-Fenstertest war durch den gesperrten Mac blockiert.
+
 ## Prüfstand 0.4.5
+
+- Neuer DAW-Arbeitsbereich und Timing-Werkzeuge: siehe [Bedienung und Prüfstand](docs/daw-workspace.md). Sample-Ordner, Links-/Rechtsklick für Clips im Arrangement, Transienten-Snapping, Kick-Ersatz, Warp-Marker, Polarität/Kanalversatz, Loop-Bereich und VST3-Effektketten sind im lokalen Teststand eingebaut. VST3 nutzt eine eigene Parameteransicht; native Plugin-Fenster sind nicht enthalten.
 
 - Stretch/Pitch: Clip-FX → Stretch and pitch → Auf Clip anwenden. Vorbereitung läuft im Hintergrund; danach ersetzt der Player den Mix ohne Exportdialog. Originalquelle und Parameter bleiben gespeichert, auch im portablen Projekt und beim Schneiden.
 - Installer: `WaveRust-Setup.exe` oder App mit `--install`. Pro Nutzer unter `%LOCALAPPDATA%\Programs\WaveRust`, Startmenü und Deinstallation ohne Löschung von AppData. Windows-Setup verwendet die bereits geladene EXE, kein zweiter Download nötig.

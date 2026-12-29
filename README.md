@@ -289,6 +289,13 @@ cargo test --locked
 
 ## 0.4.5 local test build
 
+The workspace bar now offers **DAW · sample painting** with sample folders,
+sixteenth-note arrangement painting and right-click clip removal. Clip FX adds
+transient detection/snapping, kick replacement, warp markers and stereo polarity
+and timing controls. Track FX supports isolated VST3 effect chains with a generic
+parameter view. The transport can loop a selected region.
+See the [DAW workspace guide](docs/daw-workspace.md) for controls and test limits.
+
 The transport includes a monitor volume fader beside the stereo meter. It shares
 its value with Settings and changes playback immediately without changing export levels.
 
