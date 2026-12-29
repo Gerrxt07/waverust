@@ -444,6 +444,69 @@ fn general(ui: &mut Ui, studio: &mut Studio, palette: &Palette) -> bool {
             &mut studio.preferences.project_backups,
         );
     });
+    section(
+        ui,
+        palette,
+        t("Updates and installation", "Updates und Installation"),
+        |ui| {
+            ui.label(t(
+                "Check published releases. Updates keep projects and settings.",
+                "Prüfe veröffentlichte Versionen. Updates erhalten Projekte und Einstellungen.",
+            ));
+            if ui
+                .add_enabled(
+                    studio.pending.is_none(),
+                    egui::Button::new(t("Check for updates", "Nach Updates suchen")),
+                )
+                .clicked()
+            {
+                studio.check_updates();
+            }
+            if cfg!(windows)
+                && ui
+                    .button(t(
+                        "Install / update WaveRust…",
+                        "WaveRust installieren / aktualisieren…",
+                    ))
+                    .clicked()
+            {
+                let installed = std::env::current_exe()
+                    .ok()
+                    .and_then(|path| {
+                        path.parent()
+                            .map(|directory| directory.join("installed.txt").is_file())
+                    })
+                    .unwrap_or(false);
+                studio.maintenance(if installed { "update" } else { "install" });
+            }
+        },
+    );
+    section(
+        ui,
+        palette,
+        t("Optional features", "Optionale Funktionen"),
+        |ui| {
+            ui.label(t("Download tools are optional. Once installed they remain available offline; downloading songs still needs internet.", "Download-Werkzeuge sind optional. Nach der Installation bleiben sie offline verfügbar; Song-Downloads brauchen Internet."));
+            if ui
+                .button(t(
+                    "Install download tools (about 70 MB)…",
+                    "Download-Werkzeuge installieren (ca. 70 MB)…",
+                ))
+                .clicked()
+            {
+                studio.maintenance("tools");
+            }
+            if ui
+                .button(t(
+                    "Install stem runtime (large download)…",
+                    "Stem-Laufzeit installieren (großer Download)…",
+                ))
+                .clicked()
+            {
+                studio.maintenance("stems");
+            }
+        },
+    );
     changed
 }
 

@@ -4,5 +4,8 @@
 )]
 
 fn main() -> eframe::Result {
+    if waverust_ui::setup_entry() {
+        return Ok(());
+    }
     waverust_ui::run()
 }

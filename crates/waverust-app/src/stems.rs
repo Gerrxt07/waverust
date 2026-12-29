@@ -192,6 +192,12 @@ fn demucs_command(length: usize) -> Option<Command> {
         .filter(|path| path.is_file())
     {
         let mut command = Command::new(python);
+        if let Some(models) =
+            storage::preferences_path().map(|path| path.with_file_name("Stem Models"))
+            && models.join("ready").is_file()
+        {
+            command.env("TORCH_HOME", models);
+        }
         let device = if cfg!(all(target_os = "macos", target_arch = "aarch64"))
             && length >= 45 * SAMPLE_RATE as usize
         {

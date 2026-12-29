@@ -17,6 +17,9 @@ pub enum ImportTarget {
 }
 
 pub enum Job {
+    MaintenanceOpened,
+    MaintenanceDone,
+    UpdateChecked(waverust_storage::updates::Release),
     Imported(
         Vec<(PathBuf, Arc<Audio>)>,
         Vec<String>,

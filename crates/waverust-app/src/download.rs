@@ -100,7 +100,7 @@ fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) 
     let deno = tools.join(if cfg!(windows) { "deno.exe" } else { "deno" });
     if !executable.is_file() || !deno.is_file() {
         return Err(
-            "Direct Download tools are missing. Open the complete WaveRust package.".into(),
+            "Direct Download tools are missing. Install them in Settings → General → Optional features.".into(),
         );
     }
     let mut runtime = std::ffi::OsString::from("deno:");
@@ -211,6 +211,21 @@ fn download(url: &str, directory: &Path, frames: usize, progress: &JobProgress) 
 }
 
 fn download_tools_directory() -> Result<PathBuf> {
+    if let Some(directory) =
+        waverust_storage::preferences_path().map(|path| path.with_file_name("Download Tools"))
+        && directory
+            .join(if cfg!(windows) {
+                "yt-dlp.exe"
+            } else {
+                "yt-dlp"
+            })
+            .is_file()
+        && directory
+            .join(if cfg!(windows) { "deno.exe" } else { "deno" })
+            .is_file()
+    {
+        return Ok(directory);
+    }
     let executable = std::env::current_exe()?;
     let folder = executable.parent().ok_or("Could not locate WaveRust.")?;
     #[cfg(target_os = "macos")]

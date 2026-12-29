@@ -337,3 +337,19 @@ mod tests {
         assert!(app.editor_opened_at.is_none());
     }
 }
+
+/// The same small binary provides the Windows per-user installer entry point.
+pub fn setup_entry() -> bool {
+    let install = std::env::args_os().any(|arg| arg == "--install")
+        || std::env::current_exe()
+            .ok()
+            .and_then(|path| {
+                path.file_stem()
+                    .map(|name| name.to_string_lossy().to_lowercase())
+            })
+            .is_some_and(|name| name.contains("waverust-setup"));
+    if install && let Err(error) = waverust_app::maintenance::launch("install", false) {
+        eprintln!("{error}");
+    }
+    install
+}

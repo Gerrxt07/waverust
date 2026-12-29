@@ -193,6 +193,32 @@ impl Studio {
                 }
                 self.set_tempo(guess);
             }
+            Ok(Job::MaintenanceOpened) => self.set_status(self.preferences.language.text(
+                "Setup opened. Close WaveRust before applying an update.",
+                "Setup geöffnet. WaveRust vor dem Update schließen.",
+            )),
+            Ok(Job::MaintenanceDone) => self.set_status(self.preferences.language.text(
+                "Optional runtime installed",
+                "Optionale Laufzeit installiert",
+            )),
+            Ok(Job::UpdateChecked(release)) => {
+                let current = waverust_storage::updates::version(env!("CARGO_PKG_VERSION"));
+                let newer = waverust_storage::updates::version(&release.tag_name) > current;
+                self.set_status(if newer {
+                    format!(
+                        "{} {}",
+                        self.preferences
+                            .language
+                            .text("Update available:", "Update verfügbar:"),
+                        release.tag_name
+                    )
+                } else {
+                    self.preferences
+                        .language
+                        .text("WaveRust is up to date", "WaveRust ist aktuell")
+                        .into()
+                });
+            }
             Ok(Job::Autosaved) => {}
             Ok(Job::Spectrogram(data)) => {
                 self.spectrogram = Some(std::sync::Arc::new(data));

@@ -27,7 +27,7 @@ def main():
     for name, (compressed, expanded) in groups.items():
         print(f"{name:23} {compressed / 2**20:14.2f} {expanded / 2**20:14.2f}")
     print(f"Archive on disk: {args.archive.stat().st_size / 2**20:.2f} MiB")
-    print("ZIP payload excludes archive headers; this is not a measured slim release.")
+    print("Component sizes exclude ZIP archive headers.")
 
 
 if __name__ == "__main__":

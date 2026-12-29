@@ -10,7 +10,11 @@ bundle="$bundle_tmp/WaveRust"
 
 mkdir -p "$bundle" "$(dirname "$destination")"
 cp "$executable" "$bundle/WaveRust.exe"
-sh "$packaging_dir/bundle-download-tools.sh" windows-x64 "$bundle/tools"
+# The default portable package is slim. Tools install on explicit feature opt-in.
+if [ "${WAVERUST_BUNDLE_TOOLS:-0}" = 1 ]; then
+    sh "$packaging_dir/bundle-download-tools.sh" windows-x64 "$bundle/tools"
+fi
+cp "$executable" "$(dirname "$destination")/WaveRust-Setup.exe"
 (
     cd "$bundle_tmp"
     zip -qr WaveRust-windows-x64.zip WaveRust
